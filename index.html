@@ -231,6 +231,11 @@
     const TH = {minTasks: 10, minDays: 3, good: .75, low: .5, subjMin: 5, gap: .2, okDay: .7};
     const TYPES = ["Sayısal", "Eşit Ağırlık", "Sözel", "Dil"], EMOJ = ["🦊", "🐼", "🦉", "🐯", "🦄", "🐬"];
     const SK = "yks3_v1";
+    const RESET_PASS = "onay123";
+
+    const makeDefaultStudent = (id, name, color, emoji, sub, type = "Sayısal") => ({
+      id, name, color, emoji, sub, job: "", dept: "", type, note: ""
+    });
 
     const def = () => ({
       sid: null,
@@ -239,28 +244,49 @@
         ecrin: {name: "Ecrin", color: "#0051D5", emoji: "🦉", sub: "Sakin ve kararlı ilerle.", job: "", dept: "", type: "Eşit Ağırlık", note: ""},
         umut: {name: "Umut", color: "#712AE2", emoji: "🐯", sub: "Bugün de bir adım daha.", job: "", dept: "", type: "Sayısal", note: ""}
       },
-      tasks: [], exams: [], programs: [], cel: {}, seen: {},
-      set: {sound: true, vol: .5, rm: false, theme: "auto"}
+      tasks: [], exams: [], programs: [], cel: {}, seen: {}, dr: {}, vers: [],
+      set: {sound: true, vol: .5, rm: false, theme: "auto"},
+      seeded: false,
+      wipedUsers: {}
     });
 
     let S;
-    try {S = JSON.parse(localStorage.getItem(SK)) || def();} catch (e) {S = def();}
-    S.exams = S.exams || [];
+    try {
+      const parsed = JSON.parse(localStorage.getItem(SK));
+      S = parsed ? {...def(), ...parsed} : def();
+    } catch (e) {
+      S = def();
+    }
+    S.students = S.students && Object.keys(S.students).length ? S.students : def().students;
+    S.tasks = Array.isArray(S.tasks) ? S.tasks : [];
+    S.exams = Array.isArray(S.exams) ? S.exams : [];
+    S.programs = Array.isArray(S.programs) ? S.programs : [];
+    S.cel = S.cel && typeof S.cel === "object" ? S.cel : {};
+    S.seen = S.seen && typeof S.seen === "object" ? S.seen : {};
+    S.dr = S.dr && typeof S.dr === "object" ? S.dr : {};
+    S.vers = Array.isArray(S.vers) ? S.vers : [];
+    S.set = {...def().set, ...(S.set || {})};
+    S.wipedUsers = S.wipedUsers && typeof S.wipedUsers === "object" ? S.wipedUsers : {};
+
     let sbSyncTimer = null;
 
-    const save = (syncSql = true) => {
-      try {localStorage.setItem(SK, JSON.stringify(S));} catch (e) {toast("Kayıt yapılamadı: tarayıcı depolaması kapalı.");}
+    const save = (syncSql = true, targetSid = null) => {
+      try {
+        localStorage.setItem(SK, JSON.stringify(S));
+      } catch (e) {
+        toast("Kayıt yapılamadı: tarayıcı depolaması kapalı.");
+      }
       if (syncSql && sbReady()) {
         clearTimeout(sbSyncTimer);
-        sbSyncTimer = setTimeout(() => sbPushAll(true), 350);
+        sbSyncTimer = setTimeout(() => sbPushAll(true, targetSid), 350);
       }
     };
 
     let R = "week", PV = null, PM = null, PMODE = "week", EW = null;
     const uid = () => Math.random().toString(36).slice(2, 10);
     const ids = () => Object.keys(S.students);
-    const cur = () => S.students[S.sid];
-    const tr = s => s.toLocaleLowerCase("tr");
+    const cur = () => S.students[S.sid] || S.students[ids()[0]];
+    const tr = s => String(s ?? "").toLocaleLowerCase("tr");
 
     function toast(m) {
       const e = document.createElement("div");
@@ -338,14 +364,24 @@
       const leftMin = a.filter(x => !x.done).reduce((acc, t) => acc + (t.min || 0), 0);
       return {t: a, n, total: m.length, pct: m.length ? Math.round(n / m.length * 100) : 0, doneMin, leftMin};
     };
-    function byDay(sid, a, b) {const o = []; for (let d = a; d <= b; d = addD(d, 1)) {const s = dayStats(sid, d); if (s.total) o.push({d, ...s});} return o;}
+    function byDay(sid, a, b) {
+      const o = [];
+      for (let d = a; d <= b; d = addD(d, 1)) {
+        const s = dayStats(sid, d);
+        if (s.total) o.push({d, ...s});
+      }
+      return o;
+    }
     function streak(sid) {
       const T = today(); let d = T; const s0 = dayStats(sid, T);
       if (s0.total && s0.n / s0.total < TH.okDay) d = addD(T, -1);
-      let c = 0; for (let i = 0; i < 400; i++, d = addD(d, -1)) {
-        const s = dayStats(sid, d); if (!s.total) continue;
+      let c = 0;
+      for (let i = 0; i < 400; i++, d = addD(d, -1)) {
+        const s = dayStats(sid, d);
+        if (!s.total) continue;
         if (s.n / s.total >= TH.okDay) c++; else break;
-      } return c;
+      }
+      return c;
     }
     function rate(sid, a, b) {
       const r = byDay(sid, a, b);
@@ -361,7 +397,9 @@
     }
     const lvl = x => Math.floor(x / 200) + 1;
     function achs(sid) {
-      const done = S.tasks.filter(x => x.sid === sid && !x.gone && x.done).length, st = streak(sid), full = byDay(sid, "2000-01-01", today()).some(x => x.n === x.total);
+      const done = S.tasks.filter(x => x.sid === sid && !x.gone && x.done).length;
+      const st = streak(sid);
+      const full = byDay(sid, "2000-01-01", today()).some(x => x.n === x.total);
       const w = rate(sid, addD(today(), -6), today());
       return [
         ["ilk", "eco", "İlk Adım", "İlk görevini tamamladın", done >= 1],
@@ -380,8 +418,19 @@
       const o = [], pc = Math.round(w.p * 100);
       if (w.p >= TH.good) o.push({title: tag, t: `Efsane gidiyorsun! Son 7 günde görevlerin %${pc}’ini istikrarlı biçimde tamamladın.`, w: `Son 7 günde ${w.t} görevin %${pc}’i tamamlandı.`});
       else if (w.p < TH.low) o.push({title: tag, t: `Biraz yoğun bir hafta olmuş; kalan görevleri günlere dengeli yayalım, tempoyu koruyalım.`, w: `Son 7 günde ${w.t} görevin %${pc}’i tamamlandı.`});
-      const sub = {}; w.days.forEach(x => x.t.forEach(k => {if (k.opt || k.rest) return; const s = k.subject || "Diğer"; (sub[s] = sub[s] || {t: 0, n: 0}); sub[s].t++; if (k.done) sub[s].n++;}));
-      Object.entries(sub).forEach(([s, v]) => {if (v.t >= TH.subjMin && v.n / v.t < w.p - TH.gap) o.push({title: tag, t: `${s} dersi biraz geride kalmış; bu hafta ona ekstra 1 tekrar oturumu eklemek netlerine katkı sağlar.`, w: `${s} tamamlama oranı %${Math.round(v.n / v.t * 100)} (genel %${pc}).`});});
+      const sub = {};
+      w.days.forEach(x => x.t.forEach(k => {
+        if (k.opt || k.rest) return;
+        const s = k.subject || "Diğer";
+        (sub[s] = sub[s] || {t: 0, n: 0});
+        sub[s].t++;
+        if (k.done) sub[s].n++;
+      }));
+      Object.entries(sub).forEach(([s, v]) => {
+        if (v.t >= TH.subjMin && v.n / v.t < w.p - TH.gap) {
+          o.push({title: tag, t: `${s} dersi biraz geride kalmış; bu hafta ona ekstra 1 tekrar oturumu eklemek netlerine katkı sağlar.`, w: `${s} tamamlama oranı %${Math.round(v.n / v.t * 100)} (genel %${pc}).`});
+        }
+      });
       if (!o.length) o.push({title: tag, t: `Dengeli ve planlı ilerliyorsun, mevcut ritmini koruyarak devam et!`, w: `Son 7 günde görevlerin %${pc}’i tamamlandı.`});
       return o;
     }
@@ -403,7 +452,7 @@
       if (!swapWith) return;
       const iA = S.tasks.indexOf(k), iB = S.tasks.indexOf(swapWith);
       [S.tasks[iA], S.tasks[iB]] = [S.tasks[iB], S.tasks[iA]];
-      save(); render();
+      save(true, k.sid); render();
     }
 
     function spawnEffects(power = "normal") {
@@ -428,9 +477,58 @@
           <div class="text-[11px] font-label font-bold uppercase tracking-wider text-light-primary dark:text-dark-primary">⚡ ${esc(badge)}</div>
           <div class="text-sm font-semibold text-light-on-surface dark:text-dark-on-surface mt-0.5 leading-snug">${esc(text)}</div>
         </div>
-        <button class="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface text-base font-bold self-start">✕</button>
+        <button type="button" class="text-light-on-surface-variant dark:text-dark-on-surface-variant hover:text-light-on-surface text-base font-bold self-start">✕</button>
       </div>`;
       kuzisTimer = setTimeout(() => {host.innerHTML = "";}, 4600);
+    }
+
+    /* Şifreli Onay Yardımcıları (Tüm Sıfırlama/Silme Tuşları İçin "onay123") */
+    function askPasswordConfirm(title, body, confirmLabel = "Onayla ve Uygula") {
+      return new Promise(resolve => {
+        $("#modal").innerHTML = `<div class="fixed inset-0 z-50 bg-slate-950/75 backdrop-blur-sm grid place-items-center p-4" role="dialog" aria-modal="true">
+          <form id="pw_reset_form" class="anim-pop rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-error dark:border-dark-error p-6 max-w-md w-full shadow-2xl flex flex-col gap-4">
+            <div>
+              <h2 class="font-headline text-lg font-bold text-light-error dark:text-dark-error">${esc(title)}</h2>
+              <p class="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-1">${esc(body)}</p>
+            </div>
+            <div class="flex flex-col gap-1.5">
+              <label for="pw_reset_input" class="text-xs font-semibold">Onay Şifresi</label>
+              <input id="pw_reset_input" type="password" autocomplete="off" placeholder="Şifreyi girin" class="w-full rounded-lg border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high text-sm">
+              <span id="pw_reset_err" class="text-xs font-semibold text-light-error dark:text-dark-error hidden">Hatalı şifre! İşlem iptal edilmek üzere kontrol edin.</span>
+            </div>
+            <div class="flex justify-end gap-2 pt-1">
+              <button type="button" id="pw_reset_cancel" class="px-4 py-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant text-xs font-semibold">Vazgeç</button>
+              <button type="submit" class="px-4 py-2 rounded-lg bg-light-error dark:bg-dark-error text-light-on-error dark:text-dark-on-error text-xs font-semibold">${esc(confirmLabel)}</button>
+            </div>
+          </form>
+        </div>`;
+
+        const inp = $("#pw_reset_input");
+        const err = $("#pw_reset_err");
+        const form = $("#pw_reset_form");
+        const cancelBtn = $("#pw_reset_cancel");
+
+        const cleanup = val => {
+          $("#modal").innerHTML = "";
+          resolve(val);
+        };
+
+        setTimeout(() => inp && inp.focus(), 20);
+        cancelBtn.onclick = () => cleanup(false);
+        form.onsubmit = ev => {
+          ev.preventDefault();
+          const val = (inp.value || "").trim();
+          if (val !== RESET_PASS) {
+            err.textContent = `Şifre yanlış! Devam etmek için "${RESET_PASS}" girilmelidir.`;
+            err.classList.remove("hidden");
+            toast("Hatalı şifre! Sıfırlama iptal edildi.");
+            inp.focus();
+            inp.select();
+            return;
+          }
+          cleanup(true);
+        };
+      });
     }
 
     /* Supabase SQL Entegrasyonu */
@@ -494,6 +592,15 @@
       };
     }
 
+    async function sbDeleteStudentData(sid) {
+      if (!sbReady() || !sid) return;
+      const enc = encodeURIComponent(sid);
+      await Promise.all([
+        fetch(`${sbBase()}/tasks?student_id=eq.${enc}`, {method: "DELETE", headers: sbHeaders({"Prefer": "return=minimal"})}),
+        fetch(`${sbBase()}/exams?student_id=eq.${enc}`, {method: "DELETE", headers: sbHeaders({"Prefer": "return=minimal"})})
+      ]);
+    }
+
     async function sbPullAll(silent = false) {
       if (!sbReady()) {setSbStatus("Yerel Mod (SQL Bağlı Değil)"); return false;}
       try {
@@ -511,7 +618,6 @@
           usRes.ok ? usRes.json() : [], apRes.ok ? apRes.json() : []
         ]);
 
-        // İlk bağlantıda bulut tabloları boşsa yereldeki başlangıç verisini koru ve yükle.
         if (![stRows, tkRows, exRows, usRows].some(rows => Array.isArray(rows) && rows.length)) {
           setSbStatus("İlk eşitleme yapılıyor...");
           const pushed = await sbPushAll(true);
@@ -523,22 +629,42 @@
 
         if (Array.isArray(stRows) && stRows.length) {
           stRows.forEach(r => {
-            if (!S.students[r.id]) S.students[r.id] = {name: r.name, color: r.color, emoji: r.emoji, sub: r.sub || "", job: "", dept: "", type: "", note: ""};
+            if (!S.students[r.id]) {
+              S.students[r.id] = {name: r.name, color: r.color || "#006948", emoji: r.emoji || "🦊", sub: r.sub || "", job: "", dept: "", type: "Sayısal", note: ""};
+            }
+            const wiped = Boolean(S.wipedUsers && S.wipedUsers[r.id]);
             Object.assign(S.students[r.id], {
-              name: r.name, color: r.color || "#006948", emoji: r.emoji || "🦊",
-              sub: r.sub || "", job: r.job || "", dept: r.dept || "", type: r.study_type || "", note: r.note || ""
+              name: r.name || S.students[r.id].name,
+              color: r.color || S.students[r.id].color || "#006948",
+              emoji: r.emoji || S.students[r.id].emoji || "🦊",
+              sub: r.sub ?? S.students[r.id].sub ?? "",
+              job: wiped ? "" : (r.job ?? S.students[r.id].job ?? ""),
+              dept: wiped ? "" : (r.dept ?? S.students[r.id].dept ?? ""),
+              type: wiped ? (S.students[r.id].type || "Sayısal") : (r.study_type ?? S.students[r.id].type ?? ""),
+              note: wiped ? "" : (r.note ?? S.students[r.id].note ?? "")
             });
           });
         }
-        if (Array.isArray(tkRows)) {S.tasks = tkRows.map(rowToTask); S.seeded = true;}
-        if (Array.isArray(exRows)) {
-          S.exams = exRows.map(r => ({
-            id: r.id, sid: r.student_id, name: r.name, type: r.exam_type || "TYT", date: r.exam_date, net: Number(r.net_score || 0), note: r.note || ""
-          }));
+
+        if (Array.isArray(tkRows)) {
+          const pulledTasks = tkRows.map(rowToTask).filter(t => !(S.wipedUsers && S.wipedUsers[t.sid]));
+          const otherLocalTasks = S.tasks.filter(t => !tkRows.some(r => r.student_id === t.sid));
+          S.tasks = pulledTasks.concat(otherLocalTasks);
+          S.seeded = true;
         }
+
+        if (Array.isArray(exRows)) {
+          const pulledExams = exRows.map(r => ({
+            id: r.id, sid: r.student_id, name: r.name, type: r.exam_type || "TYT", date: r.exam_date, net: Number(r.net_score || 0), note: r.note || ""
+          })).filter(e => !(S.wipedUsers && S.wipedUsers[e.sid]));
+          const otherLocalExams = S.exams.filter(e => !exRows.some(r => r.student_id === e.sid));
+          S.exams = pulledExams.concat(otherLocalExams);
+        }
+
         if (Array.isArray(usRows)) {
           S.cel = S.cel || {}; S.seen = S.seen || {}; S.dr = S.dr || {}; S.vers = S.vers || []; S.programs = S.programs || [];
           usRows.forEach(r => {
+            if (S.wipedUsers && S.wipedUsers[r.student_id]) return;
             if (r.last_celebrated_date) S.cel[r.student_id] = r.last_celebrated_date;
             if (Array.isArray(r.seen_badges)) S.seen[r.student_id] = r.seen_badges;
             if (r.draft_json) S.dr[r.student_id] = r.draft_json;
@@ -546,6 +672,7 @@
             if (Array.isArray(r.programs_json)) S.programs = S.programs.filter(x => x.sid !== r.student_id).concat(r.programs_json);
           });
         }
+
         if (Array.isArray(apRows) && apRows[0]) {
           const a = apRows[0];
           S.set = {sound: a.sound !== false, vol: Number(a.vol ?? 0.5), rm: Boolean(a.reduced_motion), theme: a.theme || "auto"};
@@ -562,36 +689,48 @@
       }
     }
 
-    async function sbPushAll(silent = true) {
+    async function sbPushAll(silent = true, targetSid = null) {
       if (!sbReady()) {setSbStatus("Yerel Mod (SQL Bağlı Değil)"); return false;}
       try {
         setSbStatus("SQL'e yazılıyor...");
-        const studentPayload = ids().map(id => {
+        const targetIds = targetSid ? [targetSid] : ids();
+        const studentPayload = targetIds.map(id => {
           const s = S.students[id];
           return {id, name: s.name, color: s.color || "#006948", emoji: s.emoji || "🦊", sub: s.sub || "", job: s.job || "", dept: s.dept || "", study_type: s.type || "", note: s.note || "", updated_at: new Date().toISOString()};
         });
-        const taskPayload = S.tasks.map((t, idx) => taskToRow(t, idx));
-        const examPayload = S.exams.map(e => ({id: e.id, student_id: e.sid, name: e.name, exam_type: e.type || "TYT", exam_date: e.date, net_score: Number(e.net || 0), note: e.note || "", updated_at: new Date().toISOString()}));
-        const statePayload = ids().map(sid => ({
-          student_id: sid, last_celebrated_date: (S.cel && S.cel[sid]) || null,
-          seen_badges: (S.seen && S.seen[sid]) || [], draft_json: (S.dr && S.dr[sid]) || null,
-          versions_json: (S.vers || []).filter(v => v.sid === sid), programs_json: (S.programs || []).filter(p => p.sid === sid),
+        const taskPayload = S.tasks.filter(t => targetIds.includes(t.sid)).map((t, idx) => taskToRow(t, idx));
+        const examPayload = S.exams.filter(e => targetIds.includes(e.sid)).map(e => ({id: e.id, student_id: e.sid, name: e.name, exam_type: e.type || "TYT", exam_date: e.date, net_score: Number(e.net || 0), note: e.note || "", updated_at: new Date().toISOString()}));
+        const statePayload = targetIds.map(sid => ({
+          student_id: sid,
+          last_celebrated_date: (S.cel && S.cel[sid]) || null,
+          seen_badges: (S.seen && S.seen[sid]) || [],
+          draft_json: (S.dr && S.dr[sid]) || null,
+          versions_json: (S.vers || []).filter(v => v.sid === sid),
+          programs_json: (S.programs || []).filter(p => p.sid === sid),
           updated_at: new Date().toISOString()
         }));
-        const appPayload = [{id: "global", active_student_id: null, sound: Boolean(S.set.sound), vol: Number(S.set.vol ?? 0.5), reduced_motion: Boolean(S.set.rm), theme: S.set.theme || "auto", updated_at: new Date().toISOString()}];
+        const appPayload = [{id: "global", active_student_id: S.sid || null, sound: Boolean(S.set.sound), vol: Number(S.set.vol ?? 0.5), reduced_motion: Boolean(S.set.rm), theme: S.set.theme || "auto", updated_at: new Date().toISOString()}];
 
         const requests = [
           fetch(`${sbBase()}/students?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(studentPayload)}),
           fetch(`${sbBase()}/user_state?on_conflict=student_id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(statePayload)}),
           fetch(`${sbBase()}/app_settings?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(appPayload)})
         ];
-        if (taskPayload.length) requests.push(fetch(`${sbBase()}/tasks?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(taskPayload)}));
-        if (examPayload.length) requests.push(fetch(`${sbBase()}/exams?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(examPayload)}));
+
+        if (targetSid && S.wipedUsers && S.wipedUsers[targetSid]) {
+          await sbDeleteStudentData(targetSid);
+        }
+        if (taskPayload.length) {
+          requests.push(fetch(`${sbBase()}/tasks?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(taskPayload)}));
+        }
+        if (examPayload.length) {
+          requests.push(fetch(`${sbBase()}/exams?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(examPayload)}));
+        }
 
         const results = await Promise.all(requests);
         if (results.some(r => !r.ok)) throw new Error("SQL yazma hatası");
         setSbStatus("Supabase SQL Bağlı");
-        if (!silent) toast("Tüm veriler SQL'e kaydedildi!");
+        if (!silent) toast("Veriler SQL'e kaydedildi!");
         return true;
       } catch (err) {
         setSbStatus("SQL Yazma Hatası (Yerel Yedek)");
@@ -614,10 +753,10 @@
             <input id="sb_key" class="rounded-lg border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high text-sm" value="${esc(SB_CFG.key)}">
           </div>
           <div class="flex flex-wrap gap-2 pt-2">
-            <button class="px-4 py-2 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold" data-sb="save">Kaydet ve Bağlan</button>
-            <button class="px-4 py-2 rounded-lg bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary text-xs font-semibold" data-sb="push">SQL'e Gönder</button>
-            <button class="px-4 py-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant text-xs font-semibold" data-sb="pull">SQL'den Çek</button>
-            <button class="px-4 py-2 rounded-lg text-xs font-semibold text-light-on-surface-variant" data-sb="close">Kapat</button>
+            <button type="button" class="px-4 py-2 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold" data-sb="save">Kaydet ve Bağlan</button>
+            <button type="button" class="px-4 py-2 rounded-lg bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary text-xs font-semibold" data-sb="push">SQL'e Gönder</button>
+            <button type="button" class="px-4 py-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant text-xs font-semibold" data-sb="pull">SQL'den Çek</button>
+            <button type="button" class="px-4 py-2 rounded-lg text-xs font-semibold text-light-on-surface-variant" data-sb="close">Kapat</button>
           </div>
         </div>
       </div>`;
@@ -629,8 +768,8 @@
       const act = b.dataset.sb;
       if (act === "close") $("#modal").innerHTML = "";
       else if (act === "save") {
-        const url = ($("#sb_url") || {}).value.replace(/^\[|\]$/g, "").trim();
-        const key = ($("#sb_key") || {}).value.trim();
+        const url = (($("#sb_url") || {}).value || "").replace(/^\[|\]$/g, "").trim();
+        const key = (($("#sb_key") || {}).value || "").trim();
         if (!url || !key) return toast("Project URL ve anon key gerekli.");
         SB_CFG = {url, key};
         localStorage.setItem(SB_CFG_KEY, JSON.stringify(SB_CFG));
@@ -646,6 +785,7 @@
       const k = S.tasks.find(x => x.id === id); if (!k) return;
       const sid = k.sid, before = dayStats(sid, k.date).pct;
       k.done = !k.done; k.ts = k.done ? new Date().toISOString() : null;
+      if (S.wipedUsers && S.wipedUsers[sid]) delete S.wipedUsers[sid];
 
       if (k.done) {
         const a = dayStats(sid, k.date);
@@ -672,14 +812,14 @@
         achs(sid).filter(x => x.ok && !old.includes(x.id)).forEach(x => {old.push(x.id); toast(`Yeni rozet: ${x.n}`); snd.ach();});
 
         if (a.total && a.n === a.total && S.cel[sid] !== k.date) {
-          S.cel[sid] = k.date; save(); celebrate(sid, k.date); return render();
+          S.cel[sid] = k.date; save(true, sid); celebrate(sid, k.date); return render();
         }
       }
-      save(); render();
+      save(true, sid); render();
     }
 
     function celebrate(sid) {
-      const s = S.students[sid], stCount = streak(sid);
+      const s = S.students[sid] || cur(), stCount = streak(sid);
       const hedef = s.job && s.job.trim() ? s.job.trim() : "hedefmeslek";
       const msg = `Helal lan kuziş geliyo ha "${hedef}"!\n\n${s.name}, bugünkü tüm görevleri tek tek devirdin!\nSerin tam ${stCount} gün! Dadamdadamm!`;
       spawnEffects("mega");
@@ -689,13 +829,13 @@
         ${buddyAvatar("kuzis", 104)}
         <span class="px-3 py-1 rounded-full bg-accent-amber-soft text-on-accent-amber font-label text-xs font-bold">🔥 ${stCount} GÜNLÜK SERİ • GÜNÜN ŞAMPİYONU</span>
         <p class="text-base font-semibold whitespace-pre-line text-light-on-surface dark:text-dark-on-surface">${esc(msg)}</p>
-        <button class="mt-2 px-6 py-2.5 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-sm font-semibold" data-a="close">Eyvallah Kuziş!</button>
+        <button type="button" class="mt-2 px-6 py-2.5 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary font-label text-sm font-semibold" data-a="close">Eyvallah Kuziş!</button>
       </div></div>`;
     }
 
     function ask(title, body, btns) {
       return new Promise(res => {
-        $("#modal").innerHTML = `<div class="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm grid place-items-center p-4" role="dialog" aria-modal="true"><div class="anim-pop rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-6 max-w-md w-full shadow-xl flex flex-col gap-3"><h2 class="font-headline text-lg font-bold">${esc(title)}</h2><p class="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${esc(body)}</p><div class="flex flex-wrap gap-2 justify-end pt-2">${btns.map(b => `<button class="px-4 py-2 rounded-lg text-xs font-semibold ${b[1] === "ghost" ? "border border-light-outline-variant dark:border-dark-outline-variant" : "bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary"}" data-r="${b[0]}">${b[2]}</button>`).join("")}</div></div></div>`;
+        $("#modal").innerHTML = `<div class="fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm grid place-items-center p-4" role="dialog" aria-modal="true"><div class="anim-pop rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-6 max-w-md w-full shadow-xl flex flex-col gap-3"><h2 class="font-headline text-lg font-bold">${esc(title)}</h2><p class="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">${esc(body)}</p><div class="flex flex-wrap gap-2 justify-end pt-2">${btns.map(b => `<button type="button" class="px-4 py-2 rounded-lg text-xs font-semibold ${b[1] === "ghost" ? "border border-light-outline-variant dark:border-dark-outline-variant" : "bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary"}" data-r="${b[0]}">${b[2]}</button>`).join("")}</div></div></div>`;
         $("#modal").onclick = e => {const b = e.target.closest("[data-r]"); if (b) {$("#modal").innerHTML = ""; $("#modal").onclick = null; res(b.dataset.r);} };
       });
     }
@@ -709,7 +849,19 @@
       if (c || r.length) {r.push(c.replace(/\r$/, "")); rows.push(r);}
       const h = rows.shift() || []; return rows.filter(x => x.some(v => String(v).trim())).map(x => Object.fromEntries(h.map((k, i) => [k, x[i]])));
     }
-    function pdate(v) {if (v == null || v === "") return null; if (typeof v === "number" && v > 20000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10); v = String(v).trim(); let m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/); let y, mo, d; if (m) [, y, mo, d] = m; else if (m = v.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/)) [, d, mo, y] = m; else return null; const s = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`; const t = new Date(s + "T12:00:00Z"); return isNaN(t) || t.toISOString().slice(0, 10) !== s ? null : s;}
+    function pdate(v) {
+      if (v == null || v === "") return null;
+      if (typeof v === "number" && v > 20000) return new Date(Math.round((v - 25569) * 864e5)).toISOString().slice(0, 10);
+      v = String(v).trim();
+      let m = v.match(/^(\d{4})-(\d{1,2})-(\d{1,2})/);
+      let y, mo, d;
+      if (m) [, y, mo, d] = m;
+      else if (m = v.match(/^(\d{1,2})[./](\d{1,2})[./](\d{4})$/)) [, d, mo, y] = m;
+      else return null;
+      const s = `${y}-${String(mo).padStart(2, "0")}-${String(d).padStart(2, "0")}`;
+      const t = new Date(s + "T12:00:00Z");
+      return isNaN(t) || t.toISOString().slice(0, 10) !== s ? null : s;
+    }
     function norm(rows, fixed) {
       const out = []; rows.forEach((raw, i) => {
         const o = {}; Object.keys(raw).forEach(k => {const n = nk(k); for (const f in ALIAS) if (ALIAS[f].includes(n)) o[f] = raw[k];}); const e = []; let sid = fixed;
@@ -727,6 +879,7 @@
       } catch (e) {PV = {file: f.name, fail: e.message};} render();
     }
     async function commit() {
+      if (!PV || !Array.isArray(PV.rows)) return;
       const ok = PV.rows.filter(r => !r.e.length).map(r => r.t); const g = {}; ok.forEach(t => (g[t.sid + "|" + t.month] = g[t.sid + "|" + t.month] || []).push(t)); let add = 0;
       for (const key in g) {
         const [sid, month] = key.split("|"), list = g[key], ex = S.programs.find(p => p.sid === sid && p.month === month); let mode = "merge";
@@ -734,11 +887,16 @@
         const sig = t => [t.sid, t.date, tr(t.subject), tr(t.title)].join("|"); const old = S.tasks.filter(t => t.sid === sid && t.month === month);
         if (mode === "replace") {const m = new Map(old.map(t => [sig(t), t])); list.forEach(t => {const o = m.get(sig(t)); if (o && o.done) {t.done = true; t.ts = o.ts;} }); S.tasks = S.tasks.filter(t => !(t.sid === sid && t.month === month)); S.tasks.push(...list); add += list.length;}
         else {const have = new Set(old.map(sig)); const nw = list.filter(t => !have.has(sig(t))); S.tasks.push(...nw); add += nw.length;}
+        if (S.wipedUsers && S.wipedUsers[sid]) delete S.wipedUsers[sid];
         if (ex) {ex.file = PV.file; ex.at = new Date().toISOString();} else S.programs.push({id: uid(), sid, month, file: PV.file, at: new Date().toISOString()});
       }
       S.tasks.forEach(t => t.month = t.date.slice(0, 7)); save(); PV = null; toast(`${add} görev kaydedildi Kuziş!`); render();
     }
-    function download(name, txt, type) {const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([txt], {type})); a.download = name; a.click();}
+    function download(name, txt, type) {
+      const url = URL.createObjectURL(new Blob([txt], {type}));
+      const a = document.createElement("a"); a.href = url; a.download = name; a.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
 
     /* Ortak Bileşenler */
     const mon = k => {const d = new Date(k + 'T12:00:00Z'); return addD(k, -((d.getUTCDay() + 6) % 7));};
@@ -912,8 +1070,8 @@
           </div>
           <div class="flex items-center gap-2 flex-wrap">
             <div class="inline-flex rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container p-1 border border-light-outline-variant dark:border-dark-outline-variant">
-              <button data-a="pmode" data-i="week" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${PMODE === 'week' ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary' : 'text-light-on-surface-variant'}">Haftalık</button>
-              <button data-a="pmode" data-i="day" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${PMODE === 'day' ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary' : 'text-light-on-surface-variant'}">Aylık</button>
+              <button type="button" data-a="pmode" data-i="week" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${PMODE === 'week' ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary' : 'text-light-on-surface-variant'}">Haftalık</button>
+              <button type="button" data-a="pmode" data-i="day" class="px-3 py-1.5 rounded-lg text-xs font-semibold ${PMODE === 'day' ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary' : 'text-light-on-surface-variant'}">Aylık</button>
             </div>
             <a href="#editor" class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant dark:border-dark-outline-variant font-label text-xs font-semibold hover:bg-light-surface-container">
               <span class="material-symbols-outlined text-base">edit_note</span>
@@ -924,12 +1082,12 @@
 
         ${PMODE === "week" ? `<div class="flex flex-wrap items-center justify-between gap-3">
           <div class="flex items-center gap-2">
-            <button data-e="wk" data-i="-7" class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold">◀ Önceki</button>
-            <button data-e="wk" data-i="0" class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold">Bu hafta</button>
-            <button data-e="wk" data-i="7" class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold">Sonraki ▶</button>
+            <button type="button" data-e="wk" data-i="-7" class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold">◀ Önceki</button>
+            <button type="button" data-e="wk" data-i="0" class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold">Bu hafta</button>
+            <button type="button" data-e="wk" data-i="7" class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold">Sonraki ▶</button>
           </div>
           <span class="font-title text-sm font-bold">${fmt(wDays[0], {day: "numeric", month: "long"})} – ${fmt(wDays[6], {day: "numeric", month: "long"})}</span>
-        </div>` : (months.length ? `<div class="flex gap-2 flex-wrap">${months.map(m => `<button data-a="pm" data-i="${m}" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border ${m === M ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent' : 'bg-light-surface-container-lowest dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'}">${fmt(m + "-01", {month: "long", year: "numeric"})}</button>`).join("")}</div>` : "")}
+        </div>` : (months.length ? `<div class="flex gap-2 flex-wrap">${months.map(m => `<button type="button" data-a="pm" data-i="${m}" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border ${m === M ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent' : 'bg-light-surface-container-lowest dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'}">${fmt(m + "-01", {month: "long", year: "numeric"})}</button>`).join("")}</div>` : "")}
 
         <section class="grid grid-cols-1 sm:grid-cols-3 gap-4">
           <article class="rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-5 shadow-sm flex items-center justify-between">
@@ -974,7 +1132,7 @@
       </div>`;
     }
 
-    /* 3. ANALİZ & DENEMELERİM (Birleşik & Ayrı Sekme Desteği) */
+    /* 3. ANALİZ & DENEMELERİM */
     function vAnalizDeneme(focusExams = false) {
       const T = today();
       let a, b, lab;
@@ -1000,7 +1158,7 @@
             <p class="font-body text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-1">Çalışma dengesi, ders tamamlanma oranları ve net gelişimi.</p>
           </div>
           <div class="flex gap-1.5 flex-wrap">
-            ${tabs.map(t => `<button data-a="rg" data-i="${t[0]}" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors ${t[0] === R ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent' : 'bg-light-surface-container-lowest dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'}">${t[1]}</button>`).join("")}
+            ${tabs.map(t => `<button type="button" data-a="rg" data-i="${t[0]}" class="px-3.5 py-1.5 rounded-full text-xs font-semibold border transition-colors ${t[0] === R ? 'bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary border-transparent' : 'bg-light-surface-container-lowest dark:bg-dark-surface-container border-light-outline-variant dark:border-dark-outline-variant'}">${t[1]}</button>`).join("")}
           </div>
         </div>
 
@@ -1140,7 +1298,7 @@
                 <div class="text-sm font-semibold">${esc(k.title)}</div>
                 <div class="text-xs text-light-on-surface-variant dark:text-dark-on-surface-variant">${fmt(k.date, {day: "numeric", month: "short"})} · ${esc(k.subject)}</div>
               </div>
-              <button data-a="telafi" data-i="${k.id}" class="px-3 py-1.5 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold shrink-0">Telafi edildi</button>
+              <button type="button" data-a="telafi" data-i="${k.id}" class="px-3 py-1.5 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold shrink-0">Telafi edildi</button>
             </div>`).join("") : `<p class="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant py-2">Seçili dönemde kaçırılan görev yok!</p>`}
           </article>
 
@@ -1212,7 +1370,7 @@
                       <span class="font-label text-xs font-semibold ${badges.txt}">${esc(s.type || 'YKS')} · ${st} Günlük Seri</span>
                     </div>
                   </div>
-                  <button data-a="sel" data-i="${i}" data-go="bugun" class="text-xs font-semibold underline text-light-on-surface-variant hover:text-light-on-surface">Aç</button>
+                  <button type="button" data-a="sel" data-i="${i}" data-go="bugun" class="text-xs font-semibold underline text-light-on-surface-variant hover:text-light-on-surface">Aç</button>
                 </div>
                 <div class="flex flex-col gap-1.5">
                   <div class="flex justify-between">
@@ -1238,36 +1396,45 @@
     /* 5. DÜZENLE (Program Editörü) */
     const MAIN = ['Konu Anlatımı', 'Kitaptan Test', 'Ek Kaynaktan Test'], EXTRA = ['Ek Test', 'Önceki Konuları Tekrar Et', 'Yanlış Soruları Çöz', 'Kısa Konu Tekrarı', 'Soru Çözümü', 'Video Ders', 'Deneme Sınavı', 'Deneme Analizi', 'Eksik Konu Tamamlama', 'Serbest Çalışma'];
     const TH_MAX_MIN = 480, TH_MAX_TASKS = 10;
-    S.dr = S.dr || {}; S.vers = S.vers || [];
-    const ensure = () => {const s = S.sid; if (!S.dr[s]) S.dr[s] = {at: new Date().toISOString(), tasks: JSON.parse(JSON.stringify(live(s)))}; return S.dr[s];};
+    const ensure = () => {
+      const s = S.sid;
+      if (!S.dr[s]) S.dr[s] = {at: new Date().toISOString(), tasks: JSON.parse(JSON.stringify(live(s)))};
+      return S.dr[s];
+    };
     const mdl = h => {$('#modal').innerHTML = `<div class='fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm grid place-items-center p-4'><div class='anim-pop rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant p-6 max-w-md w-full max-h-[90vh] overflow-y-auto shadow-2xl flex flex-col gap-3'>${h}</div></div>`;};
     const fi = (id, l, v, ty, ph) => `<div class="flex flex-col gap-1"><label for='n_${id}' class="text-xs font-semibold">${l}</label><input id='n_${id}' type='${ty || 'text'}' value='${esc(v ?? '')}' placeholder='${esc(ph || '')}' class="w-full rounded-lg border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high text-sm"></div>`;
     const nv = k => ($('#n_' + k) || {value: ''}).value.trim();
-    const mk = o => {if (o.title) return o.title; const k = o.kind, tp = o.topic || o.subject || ''; if (k === MAIN[0]) return `${tp} – Konu Anlatımı` + (o.res ? ` (${o.res})` : ''); if (k === MAIN[1] || k === MAIN[2] || k === EXTRA[0]) return `${o.res || (k === MAIN[1] ? 'Ders kitabı' : 'Ek kaynak')} – ${tp ? tp + ' ' : ''}${o.detail || 'Test'}`; return `${k}${tp ? ': ' + tp : ''}${o.detail ? ' – ' + o.detail : ''}`;};
+    const mk = o => {
+      if (o.title) return o.title;
+      const k = o.kind, tp = o.topic || o.subject || '';
+      if (k === MAIN[0]) return `${tp} – Konu Anlatımı` + (o.res ? ` (${o.res})` : '');
+      if (k === MAIN[1] || k === MAIN[2] || k === EXTRA[0]) return `${o.res || (k === MAIN[1] ? 'Ders kitabı' : 'Ek kaynak')} – ${tp ? tp + ' ' : ''}${o.detail || 'Test'}`;
+      return `${k}${tp ? ': ' + tp : ''}${o.detail ? ' – ' + o.detail : ''}`;
+    };
 
-    function topicForm(d) {mdl(`<h2 class="font-headline text-lg font-bold">Konu Ekle</h2><p class='text-xs text-light-on-surface-variant'>Konu anlatımı ve test birlikte eklenir.</p>${fi('subject', 'Ders', '', 'text', 'TYT Matematik')}${fi('topic', 'Konu', '', 'text', 'Rasyonel Sayılar')}${fi('date', 'Tarih', d, 'date')}${fi('r1', 'Konu anlatımı kaynağı')}${fi('r2', 'Kitap (ana test kaynağı)')}${fi('d2', 'Kitap test aralığı', '', 'text', 'Test 1-2')}${fi('r3', 'Ek kaynak (isteğe bağlı)')}${fi('d3', 'Ek kaynak test aralığı', '', 'text', 'Test 1')}<div class='flex gap-2 pt-2'><button class='px-4 py-2 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold' data-n='topsave'>Ekle</button><button class='px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold' data-n='x'>Vazgeç</button></div>`);}
-    function extraMenu(d) {mdl(`<h2 class="font-headline text-lg font-bold">Ek Çalışma Ekle</h2><div class='grid gap-2 pt-1'>${EXTRA.map(k => `<button class='px-3.5 py-2.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high text-left text-xs font-semibold hover:border-light-primary' data-n='pick' data-k='${k}' data-d='${d}'>${k}</button>`).join('')}</div><div class='pt-2'><button class='px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold' data-n='x'>Vazgeç</button></div>`);}
+    function topicForm(d) {mdl(`<h2 class="font-headline text-lg font-bold">Konu Ekle</h2><p class='text-xs text-light-on-surface-variant'>Konu anlatımı ve test birlikte eklenir.</p>${fi('subject', 'Ders', '', 'text', 'TYT Matematik')}${fi('topic', 'Konu', '', 'text', 'Rasyonel Sayılar')}${fi('date', 'Tarih', d, 'date')}${fi('r1', 'Konu anlatımı kaynağı')}${fi('r2', 'Kitap (ana test kaynağı)')}${fi('d2', 'Kitap test aralığı', '', 'text', 'Test 1-2')}${fi('r3', 'Ek kaynak (isteğe bağlı)')}${fi('d3', 'Ek kaynak test aralığı', '', 'text', 'Test 1')}<div class='flex gap-2 pt-2'><button type="button" class='px-4 py-2 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold' data-n='topsave'>Ekle</button><button type="button" class='px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold' data-n='x'>Vazgeç</button></div>`);}
+    function extraMenu(d) {mdl(`<h2 class="font-headline text-lg font-bold">Ek Çalışma Ekle</h2><div class='grid gap-2 pt-1'>${EXTRA.map(k => `<button type="button" class='px-3.5 py-2.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high text-left text-xs font-semibold hover:border-light-primary' data-n='pick' data-k='${k}' data-d='${d}'>${k}</button>`).join('')}</div><div class='pt-2'><button type="button" class='px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold' data-n='x'>Vazgeç</button></div>`);}
     function taskForm(id, date, kind) {
-      const sid = S.sid, t = id ? (S.dr[sid] ? S.dr[sid].tasks : live(sid)).find(x => x.id === id) : {date, kind}, ks = [...new Set([t.kind, ...MAIN, ...EXTRA].filter(Boolean))], ti = t.kind === EXTRA[9] || !t.kind || ![...MAIN, ...EXTRA].includes(t.kind);
-      mdl(`<h2 class="font-headline text-lg font-bold">${id ? 'Çalışmayı Düzenle' : esc(t.kind)}</h2><div class="flex flex-col gap-1"><label for='n_kind' class="text-xs font-semibold">Tür</label><select id='n_kind' class="w-full rounded-lg border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high text-sm">${ks.map(k => `<option ${k === t.kind ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>${ti ? fi('title', 'Başlık', t.title) : ''}${fi('subject', 'Ders', t.subject)}${fi('topic', 'Konu', t.topic)}${fi('res', 'Kaynak / kitap', t.res)}${fi('detail', 'Test no / soru aralığı', t.detail)}${fi('min', 'Süre (dk)', t.min, 'number')}${fi('q', 'Soru sayısı', t.q, 'number')}${fi('date', 'Tarih', t.date, 'date')}${fi('notes', 'Açıklama / not', t.notes)}<div class='flex gap-2 pt-2'><button class='px-4 py-2 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold' data-n='tsave' data-i='${id || ''}'>Kaydet</button><button class='px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold' data-n='x'>Vazgeç</button></div>`);
+      const sid = S.sid, t = id ? (S.dr[sid] ? S.dr[sid].tasks : live(sid)).find(x => x.id === id) || {} : {date, kind}, ks = [...new Set([t.kind, ...MAIN, ...EXTRA].filter(Boolean))], ti = t.kind === EXTRA[9] || !t.kind || ![...MAIN, ...EXTRA].includes(t.kind);
+      mdl(`<h2 class="font-headline text-lg font-bold">${id ? 'Çalışmayı Düzenle' : esc(t.kind)}</h2><div class="flex flex-col gap-1"><label for='n_kind' class="text-xs font-semibold">Tür</label><select id='n_kind' class="w-full rounded-lg border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high text-sm">${ks.map(k => `<option ${k === t.kind ? 'selected' : ''}>${esc(k)}</option>`).join('')}</select></div>${ti ? fi('title', 'Başlık', t.title) : ''}${fi('subject', 'Ders', t.subject)}${fi('topic', 'Konu', t.topic)}${fi('res', 'Kaynak / kitap', t.res)}${fi('detail', 'Test no / soru aralığı', t.detail)}${fi('min', 'Süre (dk)', t.min, 'number')}${fi('q', 'Soru sayısı', t.q, 'number')}${fi('date', 'Tarih', t.date, 'date')}${fi('notes', 'Açıklama / not', t.notes)}<div class='flex gap-2 pt-2'><button type="button" class='px-4 py-2 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold' data-n='tsave' data-i='${id || ''}'>Kaydet</button><button type="button" class='px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold' data-n='x'>Vazgeç</button></div>`);
     }
-    function cpForm(id) {const ws = EW || mon(today()); mdl(`<h2 class="font-headline text-lg font-bold">Başka Güne Kopyala</h2><div class="flex flex-col gap-1"><label for='n_cp' class="text-xs font-semibold">Gün</label><select id='n_cp' class="w-full rounded-lg border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high text-sm">${[0, 1, 2, 3, 4, 5, 6].map(i => `<option value='${addD(ws, i)}'>${fmt(addD(ws, i), {weekday: 'long', day: 'numeric', month: 'long'})}</option>`).join('')}</select></div><div class='flex gap-2 pt-2'><button class='px-4 py-2 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold' data-n='cpsave' data-i='${id}'>Kopyala</button><button class='px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold' data-n='x'>Vazgeç</button></div>`);}
+    function cpForm(id) {const ws = EW || mon(today()); mdl(`<h2 class="font-headline text-lg font-bold">Başka Güne Kopyala</h2><div class="flex flex-col gap-1"><label for='n_cp' class="text-xs font-semibold">Gün</label><select id='n_cp' class="w-full rounded-lg border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-low dark:bg-dark-surface-container-high text-sm">${[0, 1, 2, 3, 4, 5, 6].map(i => `<option value='${addD(ws, i)}'>${fmt(addD(ws, i), {weekday: 'long', day: 'numeric', month: 'long'})}</option>`).join('')}</select></div><div class='flex gap-2 pt-2'><button type="button" class='px-4 py-2 rounded-lg bg-light-primary dark:bg-dark-primary text-light-on-primary dark:text-dark-on-primary text-xs font-semibold' data-n='cpsave' data-i='${id}'>Kopyala</button><button type="button" class='px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold' data-n='x'>Vazgeç</button></div>`);}
 
     function editorRow(t, canUp, canDown) {
       return `<div class='flex items-center justify-between gap-2 p-2.5 rounded-lg bg-light-surface-container-low dark:bg-dark-surface-container-high border border-light-outline-variant/60 dark:border-dark-outline-variant/60 ${t.done ? 'opacity-65' : ''}' ${t.done ? '' : `draggable='true'`} data-id='${t.id}'>
         <div class='flex flex-col gap-0.5 shrink-0'>
-          <button class='w-5 h-4 rounded bg-light-surface-container-lowest dark:bg-dark-surface-container text-[9px] font-bold disabled:opacity-30' data-e='dord' data-i='${t.id}' data-d='-1' ${canUp ? '' : 'disabled'}>▲</button>
-          <button class='w-5 h-4 rounded bg-light-surface-container-lowest dark:bg-dark-surface-container text-[9px] font-bold disabled:opacity-30' data-e='dord' data-i='${t.id}' data-d='1' ${canDown ? '' : 'disabled'}>▼</button>
+          <button type="button" class='w-5 h-4 rounded bg-light-surface-container-lowest dark:bg-dark-surface-container text-[9px] font-bold disabled:opacity-30' data-e='dord' data-i='${t.id}' data-d='-1' ${canUp ? '' : 'disabled'}>▲</button>
+          <button type="button" class='w-5 h-4 rounded bg-light-surface-container-lowest dark:bg-dark-surface-container text-[9px] font-bold disabled:opacity-30' data-e='dord' data-i='${t.id}' data-d='1' ${canDown ? '' : 'disabled'}>▼</button>
         </div>
         <div class='flex-1 min-w-0'>
           <div class='text-xs font-semibold truncate'>${esc(t.title)}</div>
           <div class='text-[10px] text-light-on-surface-variant dark:text-dark-on-surface-variant'>${t.min ? t.min + ' dk · ' : ''}${esc(t.subject || t.kind || '')}</div>
         </div>
         <div class='flex items-center gap-1 shrink-0'>
-          ${t.done ? '' : `<button class='w-6 h-6 rounded border border-light-outline-variant text-[10px]' data-e='mvL' data-i='${t.id}' title='Önceki gün'>◀</button><button class='w-6 h-6 rounded border border-light-outline-variant text-[10px]' data-e='mvR' data-i='${t.id}' title='Sonraki gün'>▶</button>`}
-          <button class='w-6 h-6 rounded border border-light-outline-variant text-[11px]' data-n='edit' data-i='${t.id}' title='Düzenle'>✏️</button>
-          <button class='w-6 h-6 rounded border border-light-outline-variant text-[11px]' data-n='cp' data-i='${t.id}' title='Kopyala'>⧉</button>
-          <button class='w-6 h-6 rounded border border-light-outline-variant text-[11px]' data-e='del' data-i='${t.id}' title='Sil'>🗑</button>
+          ${t.done ? '' : `<button type="button" class='w-6 h-6 rounded border border-light-outline-variant text-[10px]' data-e='mvL' data-i='${t.id}' title='Önceki gün'>◀</button><button type="button" class='w-6 h-6 rounded border border-light-outline-variant text-[10px]' data-e='mvR' data-i='${t.id}' title='Sonraki gün'>▶</button>`}
+          <button type="button" class='w-6 h-6 rounded border border-light-outline-variant text-[11px]' data-n='edit' data-i='${t.id}' title='Düzenle'>✏️</button>
+          <button type="button" class='w-6 h-6 rounded border border-light-outline-variant text-[11px]' data-n='cp' data-i='${t.id}' title='Kopyala'>⧉</button>
+          <button type="button" class='w-6 h-6 rounded border border-light-outline-variant text-[11px]' data-e='del' data-i='${t.id}' title='Sil'>🗑</button>
         </div>
       </div>`;
     }
@@ -1287,7 +1454,7 @@
             <h3 class="font-title text-base font-bold">Önizleme: ${esc(PV.file)}</h3>
             <p class="text-sm">${PV.rows.length} satır: <b>${ok}</b> geçerli, <b class="text-light-error">${bad.length}</b> hatalı.</p>
             <div class="overflow-x-auto"><table class="w-full text-xs text-left"><thead><tr class="border-b"><th class="py-1.5">Öğrenci</th><th>Tarih</th><th>Ders</th><th>Görev</th><th>Durum</th></tr></thead><tbody>${PV.rows.slice(0, 20).map(r => `<tr class="border-b border-light-outline-variant/40"><td class="py-1.5">${esc(S.students[r.t.sid]?.name || "?")}</td><td>${esc(r.t.date || "?")}</td><td>${esc(r.t.subject)}</td><td>${esc(r.t.title)}</td><td>${r.e.length ? "❌" : "✅"}</td></tr>`).join("")}</tbody></table></div>
-            <div class="flex gap-2"><button class="px-4 py-2 rounded-lg bg-light-primary text-light-on-primary text-xs font-semibold" data-a="commit" ${ok ? "" : "disabled"}>${ok} Görevi Kaydet</button><button class="px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold" data-a="cancel">Vazgeç</button></div>
+            <div class="flex gap-2"><button type="button" class="px-4 py-2 rounded-lg bg-light-primary text-light-on-primary text-xs font-semibold" data-a="commit" ${ok ? "" : "disabled"}>${ok} Görevi Kaydet</button><button type="button" class="px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold" data-a="cancel">Vazgeç</button></div>
           </div>`;
         }
       }
@@ -1348,9 +1515,9 @@
           <div class="flex flex-wrap items-center justify-between gap-3">
             <h2 class="font-headline text-xl font-bold">Gün Bazlı Görev Kartları</h2>
             <div class="flex items-center gap-2">
-              <button class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold" data-e="wk" data-i="-7">◀</button>
-              <button class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold" data-e="wk" data-i="0">Bu hafta</button>
-              <button class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold" data-e="wk" data-i="7">▶</button>
+              <button type="button" class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold" data-e="wk" data-i="-7">◀</button>
+              <button type="button" class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold" data-e="wk" data-i="0">Bu hafta</button>
+              <button type="button" class="px-3 py-1.5 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container text-xs font-semibold" data-e="wk" data-i="7">▶</button>
               <span class="text-xs font-bold ml-1">${fmt(ws, {day: 'numeric', month: 'long'})} – ${fmt(days[6], {day: 'numeric', month: 'long'})}</span>
             </div>
           </div>
@@ -1387,7 +1554,7 @@
           <h2 class="font-headline text-lg font-bold">Eski Sürümler</h2>
           ${vs.slice(0, 5).map(v => `<div class="flex items-center justify-between py-2 border-b border-light-outline-variant/40 last:border-0">
             <div><b class="text-sm">${new Intl.DateTimeFormat('tr-TR', {timeZone: TZ, dateStyle: 'medium', timeStyle: 'short'}).format(new Date(v.at))}</b><div class="text-xs text-light-on-surface-variant">${esc(v.sum)}</div></div>
-            <button class="px-3 py-1.5 rounded-lg border border-light-outline-variant text-xs font-semibold" data-e="vrest" data-i="${v.id}">Taslağa yükle</button>
+            <button type="button" class="px-3 py-1.5 rounded-lg border border-light-outline-variant text-xs font-semibold" data-e="vrest" data-i="${v.id}">Taslağa yükle</button>
           </div>`).join('')}
         </section>` : ''}
       </div>`;
@@ -1480,7 +1647,7 @@
           <div class="flex flex-col gap-1.5">
             <span class="text-xs font-semibold">Avatar</span>
             <div class="flex gap-2 flex-wrap">
-              ${EMOJ.map(e => `<button data-a="av" data-i="${e}" class="w-10 h-10 rounded-xl border text-lg flex items-center justify-center ${e === s.emoji ? 'border-light-primary bg-light-primary-container dark:bg-dark-primary-container' : 'border-light-outline-variant dark:border-dark-outline-variant'}">${e}</button>`).join("")}
+              ${EMOJ.map(e => `<button type="button" data-a="av" data-i="${e}" class="w-10 h-10 rounded-xl border text-lg flex items-center justify-center ${e === s.emoji ? 'border-light-primary bg-light-primary-container dark:bg-dark-primary-container' : 'border-light-outline-variant dark:border-dark-outline-variant'}">${e}</button>`).join("")}
             </div>
           </div>
         </article>
@@ -1530,12 +1697,12 @@
 
         <article class="rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-error dark:border-dark-error p-6 shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div>
-            <h2 class="font-title text-lg font-bold text-light-error dark:text-dark-error">Veri Sıfırlama İşlemleri</h2>
-            <p class="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Gelişim tiklerini sıfırla veya örnek test verisi yükle/temizle.</p>
+            <h2 class="font-title text-lg font-bold text-light-error dark:text-dark-error">${esc(s.name)} — Veri Sıfırlama İşlemleri</h2>
+            <p class="text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant">Tüm sıfırlama işlemlerinde "onay123" şifresi istenir ve yalnızca ${esc(s.name)} kullanıcısı etkilenir.</p>
           </div>
           <div class="flex flex-wrap gap-2 shrink-0">
             <button type="button" data-a="rsp" class="px-3.5 py-2 rounded-lg bg-light-error-container dark:bg-dark-error-container text-light-on-error-container dark:text-dark-on-error-container text-xs font-semibold">Gelişimi Sıfırla</button>
-            <button type="button" data-a="seedt" class="px-3.5 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold">${S.tasks.some(t => t.test) ? "Test Verisini Sil" : "Test Verisi Yükle"}</button>
+            <button type="button" data-a="seedt" class="px-3.5 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold">${S.tasks.some(t => t.sid === S.sid && t.test) ? "Test Verisini Sil" : "Test Verisi Yükle"}</button>
             <button type="button" data-a="rst" class="px-3.5 py-2 rounded-lg border border-light-error text-light-error text-xs font-semibold">Tümünü Sil</button>
           </div>
         </article>
@@ -1553,7 +1720,7 @@
             ${ids().map((i, idx) => {
         const s = S.students[i];
         const ringCls = ['hover:border-light-primary', 'hover:border-light-secondary', 'hover:border-light-tertiary'][idx % 3];
-        return `<button data-a="sel" data-i="${i}" data-go="bugun" class="flex items-center gap-4 w-full text-left rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant ${ringCls} p-5 shadow-sm transition-all">
+        return `<button type="button" data-a="sel" data-i="${i}" data-go="bugun" class="flex items-center gap-4 w-full text-left rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant dark:border-dark-outline-variant ${ringCls} p-5 shadow-sm transition-all">
                 <span class="w-14 h-14 rounded-2xl bg-light-surface-container-low dark:bg-dark-surface-container-high flex items-center justify-center text-3xl">${s.emoji}</span>
                 <div>
                   <h2 class="font-title text-lg font-bold">${esc(s.name)}</h2>
@@ -1588,7 +1755,7 @@
     function render() {
       const isDark = applyThemeClass();
       document.body.classList.toggle("rm", S.set.rm);
-      if (!S.sid) {$("#root").innerHTML = vWelcome(); return;}
+      if (!S.sid || !S.students[S.sid]) {$("#root").innerHTML = vWelcome(); return;}
 
       const hash = location.hash.slice(1);
       const v = VIEWS[hash] ? hash : "bugun";
@@ -1704,92 +1871,199 @@
     }
 
     /* Olay Dinleyicileri */
-    document.addEventListener("click", e => {
+    document.addEventListener("click", async e => {
       const b = e.target.closest("[data-a]"); if (!b) return;
-      const a = b.dataset.a, i = b.dataset.i;
+      const a = b.dataset.a, i = b.dataset.i, sid = S.sid;
+
       if (a === "sbopen") return openSupabaseModal();
       if (a === "toggletheme") {
         const isDark = document.documentElement.classList.contains("dark");
         S.set.theme = isDark ? "light" : "dark";
         save(); render();
       }
-      else if (a === "celprev") celebrate(S.sid);
+      else if (a === "celprev") celebrate(sid);
       else if (a === "cheer") {snd.tick2(); toast(`${i}'a alkış ve destek gönderildi!`);}
       else if (a === "recheck") {snd.tick1(); toast("Program ve deneme verileri yeniden doğrulandı."); render();}
-      else if (a === "sel") {S.sid = i; save(true); if (b.dataset.go) location.hash = "#" + b.dataset.go; render();}
+      else if (a === "sel") {
+        if (!S.students[i]) return;
+        S.sid = i;
+        save(false);
+        if (b.dataset.go) location.hash = "#" + b.dataset.go;
+        render();
+      }
       else if (a === "tg") toggle(i);
       else if (a === "ord") reorderLiveTask(i, +b.dataset.d);
       else if (a === "pmode") {PMODE = i; render();}
       else if (a === "telafi") {
         const k = S.tasks.find(x => x.id === i);
-        if (k) {k.done = true; k.ts = new Date().toISOString(); k.notes = (k.notes ? k.notes + " · " : "") + "Telafi edildi"; snd.lastTick(); toast("Telafi edildi! Harika dönüş Kuziş! 🎯"); save(); render();}
+        if (k) {
+          k.done = true; k.ts = new Date().toISOString();
+          k.notes = (k.notes ? k.notes + " · " : "") + "Telafi edildi";
+          if (S.wipedUsers && S.wipedUsers[k.sid]) delete S.wipedUsers[k.sid];
+          snd.lastTick(); toast("Telafi edildi! Harika dönüş Kuziş! 🎯");
+          save(true, k.sid); render();
+        }
       }
       else if (a === "addexam") {
-        const name = $("#ex_name").value.trim(), type = $("#ex_type").value, date = pdate($("#ex_date").value), net = +$("#ex_net").value, note = $("#ex_note").value.trim();
-        if (!name || !date || isNaN(net)) return toast("Deneme adı, tarih ve net gir.");
-        S.exams.push({id: uid(), sid: S.sid, name, type, date, net, note});
-        snd.tick2(); toast("Deneme kaydedildi!"); save(); render();
+        const name = ($("#ex_name") || {}).value?.trim() || "";
+        const type = ($("#ex_type") || {}).value || "TYT";
+        const date = pdate(($("#ex_date") || {}).value || "");
+        const net = Number(($("#ex_net") || {}).value);
+        const note = ($("#ex_note") || {}).value?.trim() || "";
+        if (!name || !date || Number.isNaN(net)) return toast("Deneme adı, tarih ve net gir.");
+        S.exams.push({id: uid(), sid, name, type, date, net, note});
+        if (S.wipedUsers && S.wipedUsers[sid]) delete S.wipedUsers[sid];
+        snd.tick2(); toast("Deneme kaydedildi!");
+        save(true, sid); render();
       }
-      else if (a === "delexam") {S.exams = S.exams.filter(x => x.id !== i); toast("Deneme silindi."); save(); render();}
-      else if (a === "mv") {const k = S.tasks.find(x => x.id === i); k.mv = (k.mv || 0) + 1; k.date = addD(k.date, 1); k.month = k.date.slice(0, 7); save(); toast("Görev yarına taşındı."); render();}
+      else if (a === "delexam") {
+        const ok = await askPasswordConfirm("Denemeyi Sil", `Seçili deneme kaydı silinecek. Devam etmek için "${RESET_PASS}" şifresini girin.`, "Sil");
+        if (!ok) return;
+        S.exams = S.exams.filter(x => x.id !== i);
+        toast("Deneme silindi.");
+        save(true, sid); render();
+      }
+      else if (a === "mv") {
+        const k = S.tasks.find(x => x.id === i);
+        if (!k) return;
+        k.mv = (k.mv || 0) + 1; k.date = addD(k.date, 1); k.month = k.date.slice(0, 7);
+        save(true, k.sid); toast("Görev yarına taşındı."); render();
+      }
       else if (a === "close") {$("#modal").innerHTML = "";}
       else if (a === "tpl") download("yks-program-sablonu.csv", "ogrenci,tarih,ders,konu,gorev,sure_dk,soru,not\nAlmina,2026-12-03,TYT Matematik,Problemler,Problem çöz,60,30,Örnek satır\n", "text/csv;charset=utf-8");
       else if (a === "commit") commit();
       else if (a === "cancel") {PV = null; render();}
       else if (a === "pm") {PM = i; render();}
       else if (a === "rg") {R = i; render();}
-      else if (a === "av") {cur().emoji = i; save(); render();}
+      else if (a === "av") {cur().emoji = i; save(true, sid); render();}
       else if (a === "prev") {snd.tick1(); setTimeout(() => snd.tick2(), 240); setTimeout(() => snd.lastTick(), 520);}
-      else if (a === "rsp") {ask("Gelişim sıfırlansın mı?", "Tamamlanan görevler, XP, seri ve rozetler sıfırlanır.", [["y", "", "Sıfırla"], ["n", "ghost", "Vazgeç"]]).then(r => {if (r === "y") {S.tasks = S.tasks.map(t => ({...t, done: false, ts: null, mv: 0})); S.cel = {}; S.seen = {}; save(); toast("Gelişim sıfırlandı."); render();} });}
+      else if (a === "rsp") {
+        const stName = cur().name;
+        const ok = await askPasswordConfirm(`${stName} — Gelişimi Sıfırla`, `Yalnızca ${stName} kullanıcısının tamamlanan tikleri, XP, seri ve rozetleri sıfırlanır. Diğer kullanıcılar etkilenmez.`, "Gelişimi Sıfırla");
+        if (!ok) return;
+        S.tasks = S.tasks.map(t => t.sid === sid ? {...t, done: false, ts: null, mv: 0} : t);
+        if (S.cel) delete S.cel[sid];
+        if (S.seen) delete S.seen[sid];
+        toast(`${stName} için gelişim sıfırlandı.`);
+        save(true, sid); render();
+      }
       else if (a === "seedt") {
-        if (S.tasks.some(t => t.test)) {S.tasks = S.tasks.filter(t => !t.test); S.cel = {}; S.seen = {}; toast("Test verileri temizlendi.");}
-        else {seed(); toast("Test verisi yüklendi.");}
-        save(); render();
+        const stName = cur().name;
+        const hasTest = S.tasks.some(t => t.sid === sid && t.test);
+        if (hasTest) {
+          const ok = await askPasswordConfirm(`${stName} — Test Verisini Sil`, `Yalnızca ${stName} kullanıcısına ait örnek test verileri silinecek. Diğer kullanıcılar etkilenmez.`, "Test Verisini Sil");
+          if (!ok) return;
+          S.tasks = S.tasks.filter(t => !(t.sid === sid && t.test));
+          if (S.cel) delete S.cel[sid];
+          if (S.seen) delete S.seen[sid];
+          toast(`${stName} için test verileri temizlendi.`);
+          save(true, sid); render();
+        } else {
+          seedForStudent(sid);
+          toast(`${stName} için test verisi yüklendi.`);
+          save(true, sid); render();
+        }
       }
       else if (a === "exp") download("yks-yedek.json", JSON.stringify(S, null, 1), "application/json");
-      else if (a === "rst") ask("Tüm veriler silinsin mi?", "Bu tarayıcıdaki bütün kayıtlar silinir.", [["y", "", "Sil"], ["n", "ghost", "Vazgeç"]]).then(r => {if (r === "y") {S = def(); save(); location.hash = ""; render();} });
+      else if (a === "rst") {
+        const stName = cur().name;
+        const ok = await askPasswordConfirm(`${stName} — Tümünü Sil`, `Yalnızca ${stName} kullanıcısının görevleri, denemeleri, taslakları, sürümleri ve hedef bilgileri sıfırlanır. Diğer kullanıcıların verileri kesinlikle korunur.`, "Tümünü Sil");
+        if (!ok) return;
+        const baseDef = def().students[sid] || makeDefaultStudent(sid, stName, "#006948", "🦊", "");
+        S.students[sid] = {
+          name: baseDef.name,
+          color: baseDef.color,
+          emoji: baseDef.emoji,
+          sub: baseDef.sub,
+          job: "",
+          dept: "",
+          type: baseDef.type || "Sayısal",
+          note: ""
+        };
+        S.tasks = S.tasks.filter(t => t.sid !== sid);
+        S.exams = S.exams.filter(e => e.sid !== sid);
+        S.programs = S.programs.filter(p => p.sid !== sid);
+        S.vers = S.vers.filter(v => v.sid !== sid);
+        if (S.dr) delete S.dr[sid];
+        if (S.cel) delete S.cel[sid];
+        if (S.seen) delete S.seen[sid];
+        S.wipedUsers[sid] = true;
+        toast(`${stName} kullanıcısının tüm verileri sıfırlandı.`);
+        save(true, sid); render();
+      }
     });
 
     document.addEventListener("change", e => {
       const t = e.target;
-      if (t.id === "fl" && t.files[0]) readFile(t.files[0], $("#as") ? $("#as").value : S.sid);
-      else if (t.dataset.g) {const g = t.dataset.g; S.set[g] = t.type === "checkbox" ? t.checked : t.type === "range" ? +t.value : t.value; save(); if (g !== "vol") render();}
-      else if (t.dataset.f) {cur()[t.dataset.f] = t.value.trim() || (t.dataset.f === "name" ? cur().name : ""); save(); render();}
+      if (t.id === "fl" && t.files && t.files[0]) readFile(t.files[0], $("#as") ? $("#as").value : S.sid);
+      else if (t.dataset.g) {
+        const g = t.dataset.g;
+        S.set[g] = t.type === "checkbox" ? t.checked : t.type === "range" ? +t.value : t.value;
+        save();
+        if (g !== "vol") render();
+      }
+      else if (t.dataset.f) {
+        const f = t.dataset.f;
+        const val = t.value.trim();
+        cur()[f] = f === "name" ? (val || cur().name) : val;
+        if (S.wipedUsers && S.wipedUsers[S.sid]) delete S.wipedUsers[S.sid];
+        save(true, S.sid);
+        render();
+      }
     });
 
-    document.addEventListener('click', e => {
+    document.addEventListener('click', async e => {
       const b = e.target.closest('[data-e]'); if (!b) return;
-      const a = b.dataset.e, i = b.dataset.i, sid = S.sid, g = id => ensure().tasks.find(x => x.id === id);
+      const a = b.dataset.e, i = b.dataset.i, sid = S.sid;
+      if (!sid) return;
+      const g = id => ensure().tasks.find(x => x.id === id);
       let re = true;
+
       if (a === 'wk') EW = i === '0' ? mon(today()) : addD(EW || mon(today()), +i);
-      else if (a === 'drop') {delete S.dr[sid]; toast('Taslak atıldı.');}
+      else if (a === 'drop') {
+        const ok = await askPasswordConfirm("Taslağı At", `Yayınlanmamış taslak değişiklikleri silinecek. Devam etmek için "${RESET_PASS}" şifresini girin.`, "Taslağı At");
+        if (!ok) return;
+        delete S.dr[sid];
+        toast('Taslak atıldı.');
+      }
       else if (a === 'dord') {const d = ensure(); moveTaskOrder(d.tasks, i, +b.dataset.d);}
-      else if (a === 'mvL' || a === 'mvR') {const t = g(i); t.date = addD(t.date, a === 'mvL' ? -1 : 1); t.mv = (t.mv || 0) + 1;}
-      else if (a === 'del') {const d = ensure(), t = g(i); if (t.done) t.gone = true; else d.tasks = d.tasks.filter(x => x.id !== i);}
+      else if (a === 'mvL' || a === 'mvR') {const t = g(i); if (!t) return; t.date = addD(t.date, a === 'mvL' ? -1 : 1); t.mv = (t.mv || 0) + 1;}
+      else if (a === 'del') {
+        const d = ensure(), t = g(i);
+        if (!t) return;
+        const ok = await askPasswordConfirm("Görevi Sil", `"${t.title || 'Seçili görev'}" silinecek. Devam etmek için "${RESET_PASS}" şifresini girin.`, "Sil");
+        if (!ok) return;
+        if (t.done) t.gone = true; else d.tasks = d.tasks.filter(x => x.id !== i);
+      }
       else if (a === 'fclose') {$('#modal').innerHTML = ''; re = false;}
       else if (a === 'prev') {
         const d = ensure();
-        $('#modal').innerHTML = `<div class='fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm grid place-items-center p-4'><div class='anim-pop rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant p-6 max-w-md w-full shadow-2xl flex flex-col gap-3'><h2 class="font-headline text-lg font-bold">Taslağı Yayınla</h2><p class='text-sm text-light-on-surface-variant'>Taslakta <b>${d.tasks.filter(x => !x.gone).length}</b> görev bulunuyor. Yayınlayınca mevcut programın güncellenir.</p><div class='flex gap-2 pt-2'><button class='px-4 py-2 rounded-lg bg-light-primary text-light-on-primary text-xs font-semibold' data-e='pub'>Yayınla</button><button class='px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold' data-e='fclose'>Kapat</button></div></div></div>`;
+        $('#modal').innerHTML = `<div class='fixed inset-0 z-50 bg-slate-950/70 backdrop-blur-sm grid place-items-center p-4'><div class='anim-pop rounded-2xl bg-light-surface-container-lowest dark:bg-dark-surface-container border border-light-outline-variant p-6 max-w-md w-full shadow-2xl flex flex-col gap-3'><h2 class="font-headline text-lg font-bold">Taslağı Yayınla</h2><p class='text-sm text-light-on-surface-variant'>Taslakta <b>${d.tasks.filter(x => !x.gone).length}</b> görev bulunuyor. Yayınlayınca mevcut programın güncellenir.</p><div class='flex gap-2 pt-2'><button type="button" class='px-4 py-2 rounded-lg bg-light-primary text-light-on-primary text-xs font-semibold' data-e='pub'>Yayınla</button><button type="button" class='px-4 py-2 rounded-lg border border-light-outline-variant text-xs font-semibold' data-e='fclose'>Kapat</button></div></div></div>`;
         re = false;
       }
       else if (a === 'pub') {
-        const d = S.dr[sid], all = S.tasks.filter(t => t.sid === sid);
+        const d = S.dr[sid]; if (!d) return;
+        const all = S.tasks.filter(t => t.sid === sid);
         S.vers.push({id: uid(), sid, at: new Date().toISOString(), sum: `${d.tasks.filter(x => !x.gone).length} görev yayınlandı`, snap: JSON.stringify(all)});
         const ids2 = new Set(d.tasks.map(x => x.id)), keep = all.filter(t => t.done && !ids2.has(t.id)).map(t => ({...t, gone: true}));
         S.tasks = S.tasks.filter(t => t.sid !== sid).concat(d.tasks.filter(t => !t.gone).map(t => ({...t, month: t.date.slice(0, 7)})), d.tasks.filter(t => t.gone), keep.filter(t => !d.tasks.some(x => x.id === t.id)));
-        delete S.dr[sid]; $('#modal').innerHTML = ''; toast('Program yayınlandı Kuziş!');
+        delete S.dr[sid];
+        if (S.wipedUsers && S.wipedUsers[sid]) delete S.wipedUsers[sid];
+        $('#modal').innerHTML = '';
+        toast('Program yayınlandı Kuziş!');
       }
       else if (a === 'vrest') {
-        const v = S.vers.find(x => x.id === i);
+        const v = S.vers.find(x => x.id === i && x.sid === sid);
         if (v) {S.dr[sid] = {at: new Date().toISOString(), tasks: JSON.parse(v.snap).filter(t => !t.gone)}; toast('Eski sürüm taslağa yüklendi.');}
       }
       else re = false;
-      if (re) {save(); render();}
+      if (re) {save(true, sid); render();}
     });
 
     document.addEventListener('click', e => {
       const b = e.target.closest('[data-n]'); if (!b) return;
       const a = b.dataset.n, i = b.dataset.i, sid = S.sid, d = b.dataset.d;
+      if (!sid) return;
       if (a === 'x') return $('#modal').innerHTML = '';
       if (a === 'topic') return topicForm(d); if (a === 'extra') return extraMenu(d); if (a === 'pick') return taskForm(null, d, b.dataset.k); if (a === 'edit') return taskForm(i); if (a === 'cp') return cpForm(i);
       if (a === 'topsave') {
@@ -1807,36 +2081,46 @@
         if (t) {if (t.date !== dt) t.mv = (t.mv || 0) + 1; Object.assign(t, o, {extra: EXTRA.includes(kind) || (!MAIN.includes(kind) && !!t.extra)});}
         else dr.tasks.push({id: uid(), sid, done: false, ts: null, extra: EXTRA.includes(kind), ...o});
       }
-      else if (a === 'cpsave') {const dr = ensure(), t = dr.tasks.find(x => x.id === i), dt = nv('cp'); dr.tasks.push({...t, id: uid(), date: dt, month: dt.slice(0, 7), done: false, ts: null, src: undefined, mv: 0}); toast('Kopyalandı.');}
-      $('#modal').innerHTML = ''; save(); render();
+      else if (a === 'cpsave') {
+        const dr = ensure(), t = dr.tasks.find(x => x.id === i), dt = nv('cp');
+        if (!t || !dt) return;
+        dr.tasks.push({...t, id: uid(), date: dt, month: dt.slice(0, 7), done: false, ts: null, src: undefined, mv: 0});
+        toast('Kopyalandı.');
+      }
+      $('#modal').innerHTML = ''; save(true, sid); render();
     });
 
     document.addEventListener('dragstart', e => {const r = e.target.closest && e.target.closest('[data-id]'); if (r && r.draggable) e.dataTransfer.setData('text/plain', r.dataset.id);});
     document.addEventListener('dragover', e => {const d = e.target.closest && e.target.closest('[data-day]'); if (d) {e.preventDefault(); d.classList.add('dz');} });
     document.addEventListener('dragleave', e => {const d = e.target.closest && e.target.closest('[data-day]'); if (d) d.classList.remove('dz');});
-    document.addEventListener('drop', e => {const d = e.target.closest && e.target.closest('[data-day]'); if (!d) return; e.preventDefault(); const t = S.dr[S.sid] && S.dr[S.sid].tasks.find(x => x.id === e.dataTransfer.getData('text/plain')); if (t && !t.done && t.date !== d.dataset.day) {t.date = d.dataset.day; t.mv = (t.mv || 0) + 1; save();} render();});
+    document.addEventListener('drop', e => {const d = e.target.closest && e.target.closest('[data-day]'); if (!d) return; e.preventDefault(); const t = S.dr[S.sid] && S.dr[S.sid].tasks.find(x => x.id === e.dataTransfer.getData('text/plain')); if (t && !t.done && t.date !== d.dataset.day) {t.date = d.dataset.day; t.mv = (t.mv || 0) + 1; save(true, S.sid);} render();});
 
-    function seed() {
+    function seedForStudent(sid) {
       const T = today();
       const sj = [["TYT Matematik", "Problemler", "Problem çözümü", 50, 25], ["TYT Türkçe", "Paragraf", "Paragraf soruları", 40, 20], ["AYT Matematik", "Türev", "Türev soruları", 60, 30], ["AYT Fizik", "Vektörler", "Konu tekrarı ve test", 45, 15], ["Biyoloji", "Hücre", "Hücre bölünmeleri", 35, 15]];
-      let r = 7; const rnd = () => (r = (r * 9301 + 49297) % 233280) / 233280;
-      ids().forEach((sid, si) => {
-        for (let n = -6; n <= 2; n++) {
-          const d = addD(T, n), cnt = 3 + Math.floor(rnd() * 2);
-          for (let k = 0; k < cnt; k++) {
-            const x = sj[(k * 3 + n + si * 2 + 15) % sj.length];
-            const done = n < 0 ? (rnd() < 0.72) : (n === 0 && k < 1);
-            S.tasks.push({id: uid(), sid, date: d, month: d.slice(0, 7), subject: x[0], topic: x[1], title: x[2], min: x[3], q: x[4], notes: "Test verisi", test: true, done, ts: done ? new Date().toISOString() : null});
-          }
+      const si = Math.max(0, ids().indexOf(sid));
+      let r = 7 + si;
+      const rnd = () => (r = (r * 9301 + 49297) % 233280) / 233280;
+      for (let n = -6; n <= 2; n++) {
+        const d = addD(T, n), cnt = 3 + Math.floor(rnd() * 2);
+        for (let k = 0; k < cnt; k++) {
+          const x = sj[(k * 3 + n + si * 2 + 15) % sj.length];
+          const done = n < 0 ? (rnd() < 0.72) : (n === 0 && k < 1);
+          S.tasks.push({id: uid(), sid, date: d, month: d.slice(0, 7), subject: x[0], topic: x[1], title: x[2], min: x[3], q: x[4], notes: "Test verisi", test: true, done, ts: done ? new Date().toISOString() : null});
         }
-        if (!S.exams.some(e => e.sid === sid)) {
-          S.exams.push({id: uid(), sid, name: "TYT Türkiye Geneli Deneme #1", type: "TYT", date: addD(T, -4), net: 68.5, note: "İlk deneme, tempo fena değil"});
-          S.exams.push({id: uid(), sid, name: "TYT Deneme #2", type: "TYT", date: addD(T, -1), net: 73.25, note: "Paragraf hızlandı"});
-        }
-      });
+      }
+      if (!S.exams.some(e => e.sid === sid)) {
+        S.exams.push({id: uid(), sid, name: "TYT Türkiye Geneli Deneme #1", type: "TYT", date: addD(T, -4), net: 68.5, note: "İlk deneme, tempo fena değil"});
+        S.exams.push({id: uid(), sid, name: "TYT Deneme #2", type: "TYT", date: addD(T, -1), net: 73.25, note: "Paragraf hızlandı"});
+      }
+      if (S.wipedUsers && S.wipedUsers[sid]) delete S.wipedUsers[sid];
     }
 
-    if (!S.tasks.length && !S.seeded) {seed(); S.seeded = true; save();}
+    function seed() {
+      ids().forEach(sid => seedForStudent(sid));
+    }
+
+    if (!S.tasks.length && !S.seeded) {seed(); S.seeded = true; save(false);}
     window.addEventListener("hashchange", render);
     render();
 
@@ -1844,15 +2128,14 @@
       localStorage.setItem(SB_CFG_KEY, JSON.stringify(SB_CFG));
       (async () => {
         const ok = await sbPullAll(true);
-        if (ok && !S.tasks.length) await sbPushAll(true);
+        if (ok && !S.tasks.length && !S.seeded) {
+          seed(); S.seeded = true; save(false);
+          await sbPushAll(true);
+        }
       })();
     }
   </script>
 </body>
 
 </html>
-```[cite: 13]
-
-Bu dosyayı GitHub'a yükledikten sonra açtığında durum rozeti **Supabase SQL Bağlı** görünmeli. Eğer yine `SQL Bağlantı
-Hatası (Yerel Yedek)` gelirse, Supabase SQL Editor'de `students`, `tasks`, `exams`, `user_state`, `app_settings`
-tablolarının oluşturulup oluşturulmadığını kontrol edelim.
+```[cite: 3]
