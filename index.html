@@ -277,17 +277,21 @@
     S.set = {...def().set, ...(S.set || {})};
     S.wipedUsers = S.wipedUsers && typeof S.wipedUsers === "object" ? S.wipedUsers : {};
 
-    let sbSyncTimer = null;
-
+    let sbSyncTimer = null, syncQueue = Promise.resolve();
+    const pendingKey = SK + '_pending_sql_v2';
+    let pending = {};
+    try { pending = JSON.parse(localStorage.getItem(pendingKey)||'{}') || {}; } catch {}
+    let revision = Date.now();
+    const persistPending = () => {try {localStorage.setItem(pendingKey,JSON.stringify(pending));} catch {}};
+    const enqueue = fn => {const job=syncQueue.then(fn,fn);syncQueue=job.catch(()=>{});return job;};
+    function scheduleSync(){clearTimeout(sbSyncTimer);sbSyncTimer=setTimeout(()=>sbPushAll(true),350);}
     const save = (syncSql = true, targetSid = null) => {
-      try {
-        localStorage.setItem(SK, JSON.stringify(S));
-      } catch (e) {
-        toast("Kayıt yapılamadı: tarayıcı depolaması kapalı.");
-      }
-      if (syncSql && sbReady()) {
-        clearTimeout(sbSyncTimer);
-        sbSyncTimer = setTimeout(() => sbPushAll(true, targetSid), 350);
+      try {localStorage.setItem(SK, JSON.stringify(S));} catch {toast('Yerel kayıt başarısız.');}
+      if(syncSql){
+        for(const id of (targetSid?[targetSid]:Object.keys(S.students))) pending[id]=++revision;
+        persistPending();
+        setSbStatus(sbReady()?"SQL kaydı bekliyor...":"Yerel kayıt · SQL bağlantısı yok");
+        if(sbReady())scheduleSync();
       }
     };
 
@@ -554,8 +558,7 @@
 
     function setSbStatus(txt) {
       SB_STATUS = txt;
-      const el = document.getElementById("sb-status-pill");
-      if (el) el.textContent = txt;
+      document.querySelectorAll("#sb-status-pill, [data-sync-status]").forEach(el=>{el.textContent=txt;});
     }
 
     function taskToRow(t, idx = 0) {
@@ -595,7 +598,8 @@
     }
 
     async function sbAllTasks(){const rows=[];for(let offset=0;;offset+=500){const r=await fetch(`${sbBase()}/tasks?select=*&order=sort_order.asc,id.asc&limit=500&offset=${offset}`,{headers:sbHeaders()});if(!r.ok)return r;const page=await r.json();rows.push(...page);if(page.length<500)return new Response(JSON.stringify(rows),{status:200});}}
-    async function sbPullAll(silent = false) {
+    function sbPullAll(silent=false){return enqueue(async()=>{if(Object.keys(pending).length && !(await flushPending(true)))return false;return sbPullCore(silent);});}
+    async function sbPullCore(silent = false) {
       if (!sbReady()) {setSbStatus("Yerel Mod (SQL Bağlı Değil)"); return false;}
       try {
         setSbStatus("SQL'den çekiliyor...");
@@ -606,7 +610,7 @@
           fetch(`${sbBase()}/user_state?select=*`, {headers: sbHeaders()}),
           fetch(`${sbBase()}/app_settings?select=*&id=eq.global`, {headers: sbHeaders()})
         ]);
-        if (!stRes.ok || !tkRes.ok || !exRes.ok) throw new Error(`HTTP ${stRes.status || tkRes.status || exRes.status}`);
+        for(const r of [stRes,tkRes,exRes,usRes,apRes]) if(!r.ok) throw new Error(r.url+" HTTP "+r.status);
         const [stRows, tkRows, exRows, usRows, apRows] = await Promise.all([
           stRes.json(), tkRes.json(), exRes.json(),
           usRes.ok ? usRes.json() : [], apRes.ok ? apRes.json() : []
@@ -614,7 +618,7 @@
 
         if (![stRows, tkRows, exRows, usRows].some(rows => Array.isArray(rows) && rows.length)) {
           setSbStatus("İlk eşitleme yapılıyor...");
-          const pushed = await sbPushAll(true);
+          const pushed = await sbPushCore(true);
           if (!pushed) throw new Error("İlk veriler Supabase'e gönderilemedi");
           setSbStatus("Supabase SQL Bağlı");
           render();
@@ -623,6 +627,7 @@
 
         if (Array.isArray(stRows) && stRows.length) {
           stRows.forEach(r => {
+            if(pending[r.id])return;
             if (!S.students[r.id]) {
               S.students[r.id] = {name: r.name, color: r.color || "#006948", emoji: r.emoji || "🦊", sub: r.sub || "", job: "", dept: "", type: "Sayısal", note: ""};
             }
@@ -642,8 +647,8 @@
 
         if (Array.isArray(tkRows)) {
           const pulledTasks = tkRows.map(rowToTask).filter(t => !(S.wipedUsers && S.wipedUsers[t.sid]));
-          const otherLocalTasks = S.tasks.filter(t => !tkRows.some(r => r.student_id === t.sid));
-          S.tasks = pulledTasks.concat(otherLocalTasks);
+          const otherLocalTasks = S.tasks.filter(t => pending[t.sid]);
+          S.tasks = pulledTasks.filter(t=>!pending[t.sid]).concat(otherLocalTasks);
           S.seeded = true;
         }
 
@@ -651,29 +656,29 @@
           const pulledExams = exRows.map(r => ({
             id: r.id, sid: r.student_id, name: r.name, type: r.exam_type || "TYT", date: r.exam_date, net: Number(r.net_score || 0), note: r.note || ""
           })).filter(e => !(S.wipedUsers && S.wipedUsers[e.sid]));
-          const otherLocalExams = S.exams.filter(e => !exRows.some(r => r.student_id === e.sid));
-          S.exams = pulledExams.concat(otherLocalExams);
+          const otherLocalExams = S.exams.filter(e => pending[e.sid]);
+          S.exams = pulledExams.filter(e=>!pending[e.sid]).concat(otherLocalExams);
         }
 
         if (Array.isArray(usRows)) {
           S.cel = S.cel || {}; S.seen = S.seen || {}; S.dr = S.dr || {}; S.vers = S.vers || []; S.programs = S.programs || [];
           usRows.forEach(r => {
-            if (S.wipedUsers && S.wipedUsers[r.student_id]) return;
+            if (pending[r.student_id] || (S.wipedUsers && S.wipedUsers[r.student_id])) return;
             if (r.last_celebrated_date) S.cel[r.student_id] = r.last_celebrated_date;
             if (Array.isArray(r.seen_badges)) S.seen[r.student_id] = r.seen_badges;
-            if (r.draft_json) S.dr[r.student_id] = r.draft_json;
+            if (r.draft_json) S.dr[r.student_id] = r.draft_json; else delete S.dr[r.student_id];
             if (Array.isArray(r.versions_json)) S.vers = S.vers.filter(x => x.sid !== r.student_id).concat(r.versions_json);
             if (Array.isArray(r.programs_json)) S.programs = S.programs.filter(x => x.sid !== r.student_id).concat(r.programs_json);
           });
         }
 
-        if (Array.isArray(apRows) && apRows[0]) {
+        if (!Object.keys(pending).length && Array.isArray(apRows) && apRows[0]) {
           const a = apRows[0];
           S.set = {sound: a.sound !== false, vol: Number(a.vol ?? 0.5), rm: Boolean(a.reduced_motion), theme: a.theme || "auto"};
         }
         let catalogError=""; try {await catalogPull();} catch(e){catalogError=e.message; console.error(e);}
         save(false);
-        setSbStatus(catalogError ? "SQL bağlı · "+catalogError : "Supabase SQL Bağlı");
+        setSbStatus(Object.keys(pending).length ? "SQL kaydı bekliyor..." : catalogError ? "SQL bağlı · "+catalogError : "SQL ile eşitlendi");
         if (!silent) toast("Supabase SQL verileri güncellendi!");
         render();
         return true;
@@ -684,7 +689,21 @@
       }
     }
 
-    async function sbPushAll(silent = true, targetSid = null) {
+    async function flushPending(silent=true){
+      for(const sid of Object.keys(pending)){
+        const rev=pending[sid];
+        if(!(await sbPushCore(silent,sid)))return false;
+        if(pending[sid]===rev){delete pending[sid];persistPending();}
+      }
+      setSbStatus(Object.keys(pending).length?"SQL kaydı bekliyor...":"SQL'e kaydedildi");return true;
+    }
+    function sbPushAll(silent=true,targetSid=null){return enqueue(async()=>{
+      if(targetSid){pending[targetSid]=++revision;persistPending();}
+      if(Object.keys(pending).length)return flushPending(silent);
+      if(silent)return true;
+      return sbPushCore(false,targetSid||S.sid);
+    });}
+    async function sbPushCore(silent = true, targetSid = null) {
       if (!sbReady()) {setSbStatus("Yerel Mod (SQL Bağlı Değil)"); return false;}
       try {
         setSbStatus("SQL'e yazılıyor...");
@@ -729,7 +748,7 @@
         return true;
       } catch (err) {
         setSbStatus("SQL Yazma Hatası: "+err.message);
-        if (!silent) toast("SQL'e yazılamadı: " + err.message);
+        toast("SQL'e yazılamadı: " + err.message);
         return false;
       }
     }
@@ -770,7 +789,7 @@
         localStorage.setItem(SB_CFG_KEY, JSON.stringify(SB_CFG));
         $("#modal").innerHTML = "";
         const ok = await sbPullAll(true);
-        if (ok) {await sbPushAll(false); render();}
+        if (ok) render();
       } else if (act === "push") await sbPushAll(false);
       else if (act === "pull") await sbPullAll(false);
     });
@@ -1542,7 +1561,7 @@ const courseCatalog = {
       return `<div class="max-w-6xl mx-auto flex flex-col gap-6">
         <div>
           <h1 class="font-display text-[28px] md:text-[36px] font-extrabold tracking-tight">${esc(cur().name)} — Program Düzenleyici</h1>
-          <p class="font-body text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-1">CSV ile kamp videolarını otomatik eşleştir, taslağı kontrol et ve yayınla.</p>
+          <p class="font-body text-sm text-light-on-surface-variant dark:text-dark-on-surface-variant mt-1">CSV ile kamp videolarını otomatik eşleştir, taslağı kontrol et ve yayınla.</p><div class="flex flex-wrap items-center gap-3 mt-2 text-xs"><span role="status" data-sync-status>${esc(SB_STATUS)}</span><button data-sb="push" class="underline">SQL'e kaydet / tekrar dene</button><button data-sb="pull" class="underline">SQL'den güncelle</button></div>
         </div>
 
         <section class="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
@@ -2104,7 +2123,7 @@ const courseCatalog = {
       const g = id => ensure().tasks.find(x => x.id === id);
       let re = true;
 
-      if (a === 'wk') EW = i === '0' ? mon(today()) : addD(EW || mon(today()), +i);
+      if (a === 'wk') {EW = i === '0' ? mon(today()) : addD(EW || mon(today()), +i);render();return;}
       else if (a === 'drop') {
         const ok = await askPasswordConfirm("Taslağı At", `Yayınlanmamış taslak değişiklikleri silinecek. Devam etmek için "${RESET_PASS}" şifresini girin.`, "Taslağı At");
         if (!ok) return;
@@ -2130,7 +2149,7 @@ const courseCatalog = {
         const d = S.dr[sid]; if (!d) return;
         const all = S.tasks.filter(t => t.sid === sid);
         S.vers.push({id: uid(), sid, at: new Date().toISOString(), sum: `${d.tasks.filter(x => !x.gone).length} görev yayınlandı`, snap: JSON.stringify(all)});
-        const ids2 = new Set(d.tasks.map(x => x.id)), keep = all.filter(t => (historyOnly(t)||t.done) && !ids2.has(t.id)).map(t => historyOnly(t)?t:({...t, gone: true}));
+        const ids2 = new Set(d.tasks.map(x => x.id)), keep = all.filter(t => !ids2.has(t.id)).map(t => historyOnly(t)?t:({...t, gone: true}));
         S.tasks = S.tasks.filter(t => t.sid !== sid).concat(d.tasks.filter(t => !t.gone).map(t => ({...t, month: t.date.slice(0, 7)})), d.tasks.filter(t => t.gone), keep.filter(t => !d.tasks.some(x => x.id === t.id)));
         delete S.dr[sid];
         if (S.wipedUsers && S.wipedUsers[sid]) delete S.wipedUsers[sid];
@@ -2207,6 +2226,8 @@ const courseCatalog = {
 
     if (!S.tasks.length && !S.seeded) {seed(); S.seeded = true; save(false);}
     window.addEventListener("hashchange", render);
+    window.addEventListener("online",()=>{if(sbReady())sbPullAll(true);});
+    window.addEventListener("focus",()=>{if(sbReady())sbPullAll(true);});
     render();
 
     if (sbReady()) {
