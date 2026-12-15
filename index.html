@@ -221,6 +221,7 @@
 <body
   class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased selection:bg-light-primary-container selection:text-light-on-primary-container">
   <div id="root"></div>
+  <div id="auto-sql-status" role="status" style="position:fixed;right:12px;top:4px;z-index:40;font-size:10px;background:#312e81;color:white;padding:3px 8px;border-radius:8px;pointer-events:none;max-width:70vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
   <div id="toast" role="status" aria-live="polite"
     class="fixed left-1/2 -translate-x-1/2 bottom-24 lg:bottom-8 z-50 flex flex-col gap-2 w-[min(92vw,420px)] pointer-events-none">
   </div>
@@ -284,11 +285,11 @@
     let revision = Date.now();
     const persistPending = () => {try {localStorage.setItem(pendingKey,JSON.stringify(pending));} catch {}};
     const enqueue = fn => {const job=syncQueue.then(fn,fn);syncQueue=job.catch(()=>{});return job;};
-    function scheduleSync(){clearTimeout(sbSyncTimer);sbSyncTimer=setTimeout(()=>sbPushAll(true),350);}
+    function scheduleSync(){clearTimeout(sbSyncTimer);sbSyncTimer=setTimeout(()=>sbPushAll(true),100);}
     const save = (syncSql = true, targetSid = null) => {
       try {localStorage.setItem(SK, JSON.stringify(S));} catch {toast('Yerel kayıt başarısız.');}
       if(syncSql){
-        for(const id of (targetSid?[targetSid]:Object.keys(S.students))) pending[id]=++revision;
+        for(const id of (targetSid?[targetSid]:S.sid?[S.sid]:Object.keys(S.students))) pending[id]=++revision;
         persistPending();
         setSbStatus(sbReady()?"SQL kaydı bekliyor...":"Yerel kayıt · SQL bağlantısı yok");
         if(sbReady())scheduleSync();
@@ -557,6 +558,7 @@
     });
 
     function setSbStatus(txt) {
+      const badge=document.getElementById("auto-sql-status");if(badge)badge.textContent=txt;
       SB_STATUS = txt;
       document.querySelectorAll("#sb-status-pill, [data-sync-status]").forEach(el=>{el.textContent=txt;});
     }
@@ -923,7 +925,7 @@
         const draft=S.dr[sid];if(taskBlock(t)||[...live(sid),...draft.tasks.filter(x=>!x.gone)].some(x=>importKey(x)===importKey(t)))continue;
         draft.tasks.push(t);touched.add(sid);add++;
       }
-      save(true);PV=null;toast(`${add} görev taslağa eklendi. Yayınlamayı unutma!`);render();
+      for(const id of Object.keys(S.students))save(true,id);PV=null;toast(`${add} görev taslağa eklendi. Yayınlamayı unutma!`);render();
     }
     function download(name, txt, type) {
       const url = URL.createObjectURL(new Blob([txt], {type}));
@@ -2227,7 +2229,15 @@ const courseCatalog = {
     if (!S.tasks.length && !S.seeded) {seed(); S.seeded = true; save(false);}
     window.addEventListener("hashchange", render);
     window.addEventListener("online",()=>{if(sbReady())sbPullAll(true);});
-    window.addEventListener("focus",()=>{if(sbReady())sbPullAll(true);});
+    let autoSyncBusy=false;
+    async function autoSync(){
+      if(autoSyncBusy || !sbReady() || !navigator.onLine || document.hidden || document.querySelector('#modal')?.innerHTML.trim() || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||''))return;
+      autoSyncBusy=true;
+      try{await sbPullAll(true);}finally{autoSyncBusy=false;}
+    }
+    window.addEventListener("focus",autoSync);
+    document.addEventListener("visibilitychange",autoSync);
+    setInterval(autoSync,10000);
     render();
 
     if (sbReady()) {
