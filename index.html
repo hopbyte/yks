@@ -1434,7 +1434,8 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
       if(a==='step'||a==='stepEdit'){mdl(`<h2 class="text-xl font-bold">Kamp adımı</h2>${fi('title','Adım adı',x?.title||`${c.steps.length+1}. Adım`)}${fi('url','YouTube video linki',x?.url,'url')}${campBtn('stepSave','Kaydet',id)}<button data-n="x">Vazgeç</button>`);return;}
       if(a==='stepSave'){if(!nv('title')||!videoId(nv('url')))return toast('Adım adı ve geçerli YouTube video linki gerekli.');const o={title:nv('title'),url:nv('url')};if(x){Object.assign(x,o);if(x.videos?.length){x.videos[0]={...x.videos[0],title:o.title,url:o.url,id:videoId(o.url)};}}else c.steps.push({id:uid(),...o});return close();}
       if(a==='del'||a==='stepDel'){if(!confirm('Silmek istediğine emin misin?'))return;if(a==='del')S.camps=camps().filter(z=>z.id!==cid);else c.steps=c.steps.filter(z=>z.id!==xid);return close();}
-      if(a==='taskSave'){const dt=nv('date'),subject=nv('subject'),kind=nv('kind'),res=nv('camp'),detail=nv('step');if(!dt||!subject)return toast('Ders ve tarih gerekli.');if(res&&!detail)return toast('Kamp adımını seç.');const selected=stepOf({res,detail}),cc=campOf({res,detail});if(selected&&cc){const status=partStatus(cc,selected,S.sid,id);if(status)return toast('Eklenemez: '+status);}const dr=ensure(),t=dr.tasks.find(z=>z.id===id),o={subject,kind,res,detail,date:dt,month:dt.slice(0,7),topic:nv('topic'),min:+nv('min')||(stepOf({res,detail})?.seconds?Math.ceil(stepOf({res,detail}).seconds/60):null),q:+nv('q')||null,notes:nv('notes'),title:subject+' · '+kind+(detail?' · '+(stepOf({res,detail})?.title||''):'')};if(t)Object.assign(t,o);else dr.tasks.push({id:uid(),sid:S.sid,done:false,ts:null,...o});return close();}
+      if(a==='taskSave'&&$('#n_weekly')?.checked){const result=yWeekAdd();if(result.error)return toast(result.error);toast(result.count+' kamp videosu haftalık taslağa eklendi.');return close();}
+       if(a==='taskSave'){const dt=nv('date'),subject=nv('subject'),kind=nv('kind'),res=nv('camp'),detail=nv('step');if(!dt||!subject)return toast('Ders ve tarih gerekli.');if(res&&!detail)return toast('Kamp adımını seç.');const selected=stepOf({res,detail}),cc=campOf({res,detail});if(selected&&cc){const status=partStatus(cc,selected,S.sid,id);if(status)return toast('Eklenemez: '+status);}const dr=ensure(),t=dr.tasks.find(z=>z.id===id),o={subject,kind,res,detail,date:dt,month:dt.slice(0,7),topic:nv('topic'),min:+nv('min')||(stepOf({res,detail})?.seconds?Math.ceil(stepOf({res,detail}).seconds/60):null),q:+nv('q')||null,notes:nv('notes'),title:subject+' · '+kind+(detail?' · '+(stepOf({res,detail})?.title||''):'')};if(t)Object.assign(t,o);else dr.tasks.push({id:uid(),sid:S.sid,done:false,ts:null,...o});return close();}
     });
     const MAIN = ['Konu Anlatımı', 'Kitaptan Test', 'Ek Kaynaktan Test'], EXTRA = ['Ek Test', 'Önceki Konuları Tekrar Et', 'Yanlış Soruları Çöz', 'Kısa Konu Tekrarı', 'Soru Çözümü', 'Video Ders', 'Deneme Sınavı', 'Deneme Analizi', 'Eksik Konu Tamamlama', 'Serbest Çalışma'];
     const TH_MAX_MIN = 480, TH_MAX_TASKS = 10;
@@ -1525,7 +1526,7 @@ const courseCatalog = {
     function taskForm(id,date,kind) {
       const t=id?(S.dr[S.sid]?.tasks||live(S.sid)).find(x=>x.id===id):{date,kind}; if(!t)return toast('Görev bulunamadı.');
       let field='SAYISAL', session=t.subject?.startsWith('AYT')?'AYT':'TYT', subject=t.subject||'TYT Matematik', type=t.kind||studyKinds[0], camp=t.res||'', step=t.detail||'';
-      mdl(`<div class="smart-grid"><section class="smart-panel"><h2 class="font-headline text-xl font-bold">${id?'Dersi düzenle':'Ders ekle'}</h2><div id="smartChoices"></div><div id="campFields"></div>${fi('date','Tarih',t.date||today(),'date')}<div class="smart-tabs"><button data-quick="0">Bugün</button><button data-quick="1">Yarın</button></div><details><summary>İsteğe bağlı ayrıntılar</summary>${fi('topic','Konu',t.topic)}${fi('min','Süre (dk)',t.min,'number')}${fi('q','Soru sayısı',t.q,'number')}${fi('notes','Not',t.notes)}</details><button class="smart-primary" data-camp="taskSave" data-i="${id||''}">Programa ekle / kaydet</button><button data-n="x">Vazgeç</button></section><section class="smart-panel"><h2 class="font-headline text-xl font-bold">Günlük çalışma sırası</h2><div id="smartDay"></div></section></div>`);
+      mdl(`<div class="smart-grid"><section class="smart-panel"><h2 class="font-headline text-xl font-bold">${id?'Dersi düzenle':'Ders ekle'}</h2><div id="smartChoices"></div><div id="campFields"></div>${fi('date','Tarih',t.date||today(),'date')}<div class="smart-tabs"><button data-quick="0">Bugün</button><button data-quick="1">Yarın</button></div><details><summary>İsteğe bağlı ayrıntılar</summary>${fi('topic','Konu',t.topic)}${fi('min','Süre (dk)',t.min,'number')}${fi('q','Soru sayısı',t.q,'number')}${fi('notes','Not',t.notes)}</details>${!id?`<label class="flex items-center gap-2 text-sm mt-3"><input id="n_weekly" type="checkbox"> Bu kampı haftanın kalan günlerine ekle</label>`:""}<button class="smart-primary" data-camp="taskSave" data-i="${id||''}">Programa ekle / kaydet</button><button data-n="x">Vazgeç</button></section><section class="smart-panel"><h2 class="font-headline text-xl font-bold">Günlük çalışma sırası</h2><div id="smartDay"></div></section></div>`);
       $('#modal .anim-pop').classList.add('smart-modal');
       const root=$('#modal .smart-grid');
       const hidden=(key,val)=>`<input type="hidden" id="n_${key}" value="${esc(val)}">`;
@@ -1882,6 +1883,79 @@ const courseCatalog = {
   document.addEventListener("click",e=>{const b=e.target.closest("[data-ygoal]");if(!b)return;const k=b.dataset.key;
     if(b.dataset.ygoal==="edit"){const g=yksGoal(k);mdl(`<h2 class="text-xl font-bold">${YKS_MONTH_LABELS[YKS_MONTHS.indexOf(k)]}</h2>${fi("goal_tyt","TYT hedef net",g.tyt,"number")}${fi("goal_ayt","AYT hedef net",g.ayt,"number")}${fi("goal_focus","Çalışma hedefi",g.focus)}<button data-ygoal="save" data-key="${k}" class="campBtn">Kaydet</button><button data-n="x">Vazgeç</button>`);return;}
     if(b.dataset.ygoal==="save"){const t=Number(nv("goal_tyt")),a=Number(nv("goal_ayt"));if(!Number.isFinite(t)||!Number.isFinite(a)||t<0||t>120||a<0||a>80)return toast("Net hedefi geçerli aralıkta olmalı.");S.goals[S.sid]=S.goals[S.sid]||{};S.goals[S.sid][k]={tyt:t,ayt:a,focus:nv("goal_focus")};save(true,S.sid);$("#modal").innerHTML="";render();toast("Hedef kaydedildi, SQL'e eşitlenecek.");}
+  });
+
+
+  function yExtraPanel(title,body){return `<section class="rounded-2xl border border-light-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container p-5 mt-5"><h2 class="font-bold text-lg mb-3">${title}</h2>${body}</section>`;}
+  function yForecast(){
+    const deadlines={"import-kimya":"2027-01-31","import-fizik":"2027-01-31","import-aytbio":"2027-03-31","import-aytfiz":"2027-04-30","import-trig21":"2027-01-31"};
+    const start=addD(today(),-13),rows=[];
+    for(const [id,deadline] of Object.entries(deadlines)){
+      const c=camps().find(x=>x.id===id);if(!c)continue;
+      const total=c.steps.length,done=completedParts(c).size,remaining=Math.max(0,total-done);
+      const recent=S.tasks.filter(t=>t.sid===S.sid&&t.res===id&&t.done&&!t.gone&&!historyOnly(t)&&(t.ts||t.date||"").slice(0,10)>=start).length;
+      let label=remaining===0?"Tamamlandı.":recent<3?"Son 14 gün için yeterli tamamlanma verisi yok.":(()=>{const days=Math.ceil(remaining*14/recent);return `Son 14 gün hızına göre yaklaşık ${days} gün. ${addD(today(),days)>deadline?"Kritik: hedef tarihe yetişmeyebilir.":"Hedefe yetişme ihtimali var."}`})();
+      rows.push(`<p class="py-2 border-b border-light-outline-variant/50 text-sm"><strong>${esc(c.subject)} · ${esc(c.name)}</strong> — ${done}/${total} video. ${esc(label)}</p>`);
+    }
+    return yExtraPanel("Hedefe göre program analizi",`<p class="text-xs opacity-65">Hesaplar tamamlanan videolara dayanır; kesin bitiş tarihi veya net garantisi değildir.</p>${rows.join("")||"<p>Yeterli kamp verisi bulunamadı.</p>"}`);
+  }
+  function yRepairCard(){
+    const lag=live(S.sid).filter(t=>t.res&&!t.done&&t.date<today());
+    return yExtraPanel("Programlarımı Düzelt",`<p class="text-sm opacity-70">Geçmişte kalan kamp görevlerini ve aynı kamptaki sonraki tamamlanmamış adımları ileri al. Tamamlananlar değişmez. İşlem önce taslağa uygulanır.</p><button class="campBtn mt-3" data-yplan="repairOpen">Eksikleri bugüne kaydır</button><span class="text-xs opacity-60 ml-3">${new Set(lag.map(t=>t.res)).size} gecikmiş kamp</span>`);
+  }
+  function yBulkCard(){
+    const c=camps().find(x=>x.id===cpSelected);if(!c)return "";
+    return yExtraPanel("Şu adıma kadar tamamla",`<p class="text-sm opacity-70">Seçilen güne kadar tüm konu ve soru videolarını tamamlanmış işaretle.</p><div class="flex flex-wrap gap-3 items-center mt-3"><select id="y_bulk" class="rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-high">${campDays(c).map((d,i)=>`<option value="${i}">${i+1}. kamp günü</option>`).join("")}</select><button class="campBtn" data-yplan="bulk" data-id="${esc(c.id)}">Toplu tamamla</button></div>`);
+  }
+  VIEWS.hocalar=()=>vCamps()+`<div class="max-w-6xl mx-auto">${yBulkCard()}</div>`;
+  VIEWS.editor=()=>vEditor()+`<div class="max-w-6xl mx-auto">${yRepairCard()}${yForecast()}</div>`;
+  VIEWS.analiz=()=>vAnalizDeneme(false)+`<div class="max-w-6xl mx-auto">${yForecast()}</div>`;
+  const yNewTask=(c,x,date,done=false)=>({id:uid(),sid:S.sid,subject:c.subject,kind:x.kind||"Konu Anlatımı",res:c.id,detail:x.id,date,month:date.slice(0,7),title:x.title,min:Math.max(1,Math.ceil((Number(x.seconds)||3600)/60)),done,ts:done?new Date().toISOString():null});
+  function yWeekAdd(){
+    const c=camps().find(x=>x.id===nv("camp")),date=nv("date"),kind=nv("kind"),chosen=nv("step");
+    if(!c||!date)return {error:"Haftalık plan için tarih ve bir kamp seçmelisin."};
+    const start=date<today()?today():date,end=addD(mon(start),6);
+    const steps=c.steps.filter(x=>kind==="Konu Anlatımı + Soru"||(x.kind||"Konu Anlatımı")===kind);
+    if(!steps.length)return {error:"Bu çalışma türünde kamp videosu yok."};
+    let pos=Math.max(0,steps.findIndex(x=>x.id===chosen)),count=0;const dr=ensure();
+    for(let d=start;d<=end;d=addD(d,1)){
+      while(pos<steps.length&&partStatus(c,steps[pos]))pos++;
+      if(pos>=steps.length)break;
+      const x=steps[pos],group=kind==="Konu Anlatımı + Soru"?steps.filter((z,i)=>i>=pos&&(z.day||z.id)===(x.day||x.id)):[x];
+      for(const item of group)if(!partStatus(c,item)){dr.tasks.push(yNewTask(c,item,d));count++;}
+      pos=steps.indexOf(group[group.length-1])+1;
+    }
+    return {count};
+  }
+  function yMarkThrough(c,maxIndex){
+    const selected=campDays(c).slice(0,maxIndex+1);let count=0;
+    for(const x of c.steps.filter(x=>selected.includes(x.day||x.id))){
+      const existing=S.tasks.find(t=>!t.gone&&t.sid===S.sid&&t.res===c.id&&t.detail===x.id);
+      if(existing){if(!existing.done){existing.done=true;existing.ts=new Date().toISOString();count++;}}
+      else{const record=yNewTask(c,x,today(),true);record.notes="__camp_history_v1__";S.tasks.push(record);count++;}
+      const draft=S.dr[S.sid]?.tasks.find(t=>!t.gone&&t.res===c.id&&t.detail===x.id);
+      if(draft){draft.done=true;draft.ts=new Date().toISOString();}
+    }
+    save(true,S.sid);return count;
+  }
+  function yLagging(){
+    const grouped=new Map();
+    for(const t of live(S.sid).filter(t=>t.res&&!t.done&&t.date<today())){const a=grouped.get(t.res)||[];a.push(t);grouped.set(t.res,a);}
+    return [...grouped].map(([id,items])=>({id,items,c:camps().find(c=>c.id===id),first:items.map(t=>t.date).sort()[0]})).filter(x=>x.c);
+  }
+  function yShift(id){
+    const dr=ensure(),old=dr.tasks.filter(t=>t.res===id&&!t.done&&!t.gone&&t.date<today()).map(t=>t.date).sort()[0];
+    if(!old)return {error:"Gecikmiş görev bulunamadı."};
+    const days=Math.round((Date.parse(today()+"T12:00:00Z")-Date.parse(old+"T12:00:00Z"))/86400000);
+    const moving=dr.tasks.filter(t=>t.res===id&&!t.gone&&!t.done&&t.date>=old);
+    for(const t of moving){t.date=addD(t.date,days);t.month=t.date.slice(0,7);t.moved=(Number(t.moved)||0)+1;}
+    save(true,S.sid);return {count:moving.length,days};
+  }
+  document.addEventListener("click",e=>{
+    const b=e.target.closest("[data-yplan]");if(!b)return;const action=b.dataset.yplan;
+    if(action==="bulk"){const c=camps().find(x=>x.id===b.dataset.id),num=Number(document.querySelector("#y_bulk")?.value);if(!c||!Number.isInteger(num)||num<0||num>=campDays(c).length)return;if(!confirm(`${c.name} — ${num+1}. güne kadar tüm videolar tamamlandı olarak işaretlensin mi?`))return;const n=yMarkThrough(c,num);render();toast(`${n} video kaydedildi.`);return;}
+    if(action==="repairOpen"){const l=yLagging();if(!l.length)return toast("Gecikmiş kamp görevi yok.");mdl(`<h2 class="text-xl font-bold">Programlarımı düzelt</h2><p class="text-sm">Seçili kampın eksik ve ilerideki görevlerini bugüne kaydır; tamamlananlar korunur. Sonra taslağı yayınla.</p><select id="n_y_lag" class="w-full rounded-xl bg-light-surface-container-low dark:bg-dark-surface-container-high">${l.map(x=>`<option value="${esc(x.id)}">${esc(x.c.name)} · ${x.items.length} eksik · ilk ${x.first}</option>`).join("")}</select><button data-yplan="repairSave" class="campBtn">Taslağa uygula</button><button data-n="x">Vazgeç</button>`);return;}
+    if(action==="repairSave"){const id=nv("y_lag"),c=camps().find(x=>x.id===id);if(!c)return;if(!confirm(`${c.name} kampının tamamlanmamış görevlerini kaydırmak istiyor musun?`))return;const r=yShift(id);if(r.error)return toast(r.error);$("#modal").innerHTML="";render();toast(`${r.count} görev ${r.days} gün kaydırıldı. Taslağı yayınla.`);return;}
   });
 
     function applyThemeClass() {
