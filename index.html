@@ -293,6 +293,7 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
     S.vers = Array.isArray(S.vers) ? S.vers : [];
     S.set = {...def().set, ...(S.set || {})};
     S.wipedUsers = S.wipedUsers && typeof S.wipedUsers === "object" ? S.wipedUsers : {};
+    S.goals = S.goals && typeof S.goals === "object" ? S.goals : {};
 
     let sbSyncTimer = null, syncQueue = Promise.resolve();
     const pendingKey = SK + '_pending_sql_v2';
@@ -683,6 +684,7 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
             if (r.draft_json) S.dr[r.student_id] = r.draft_json; else delete S.dr[r.student_id];
             if (Array.isArray(r.versions_json)) S.vers = S.vers.filter(x => x.sid !== r.student_id).concat(r.versions_json);
             if (Array.isArray(r.programs_json)) S.programs = S.programs.filter(x => x.sid !== r.student_id).concat(r.programs_json);
+            if (r.goals_json && typeof r.goals_json === "object") S.goals[r.student_id] = r.goals_json;
           });
         }
 
@@ -738,6 +740,7 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
           draft_json: (S.dr && S.dr[sid]) || null,
           versions_json: (S.vers || []).filter(v => v.sid === sid),
           programs_json: (S.programs || []).filter(p => p.sid === sid),
+          goals_json: (S.goals && S.goals[sid]) || {},
           updated_at: new Date().toISOString()
         }));
         const appPayload = [{id: "global", active_student_id: S.sid || null, sound: Boolean(S.set.sound), vol: Number(S.set.vol ?? 0.5), reduced_motion: Boolean(S.set.rm), theme: S.set.theme || "auto", updated_at: new Date().toISOString()}];
@@ -1365,7 +1368,7 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
     if(!S.campImport2026v2){S.camps=S.camps||[];for(const c of importedCamps){const i=S.camps.findIndex(x=>x.id===c.id);if(i<0)S.camps.push(c);else S.camps[i]={...c,photo:S.camps[i].photo||c.photo};}S.campImport2026v2=true;localStorage.setItem(SK,JSON.stringify(S));}
     if(!S.campImport2026v3){S.camps=S.camps||[];for(const c of importedCamps.filter(x=>["import-eyupb", "import-zeduva-kimya12", "import-zeduva-bio12"].includes(x.id))){if(!S.camps.some(x=>x.id===c.id))S.camps.push(c);}S.campImport2026v3=true;localStorage.setItem(SK,JSON.stringify(S));}
     const camps=()=>S.camps||(S.camps=[]);
-    const duration=x=>x?.seconds?Math.floor(x.seconds/60)+" dk "+x.seconds%60+" sn":"Süre bilinmiyor";
+    const duration=x=>x?.seconds?Math.floor(x.seconds/60)+" dk "+x.seconds%60+" sn":"≈60 dk (tahmini)";
     const selectField=(id,label,items,val,display=x=>x)=>`<label class="block text-xs font-bold mt-2">${label}<select id="n_${id}" class="w-full rounded-xl mt-1 bg-light-surface-container-low dark:bg-dark-surface-container-high border-light-outline-variant">${items.map(x=>`<option value="${esc(x)}" ${x===val?'selected':''}>${esc(display(x))}</option>`).join('')}</select></label>`;
     const campOf=t=>camps().find(c=>c.id===t.res);
     const stepOf=t=>campOf(t)?.steps.find(x=>x.id===t.detail)||campOf(t)?.steps.find(x=>x.day===t.detail);
@@ -1863,6 +1866,24 @@ const courseCatalog = {
       ayarlar: vAyar
     };
 
+
+  /* 2027 YKS hedefleri: aylık net tablosu ve kayıtlı denemelerden gerçekleşenler */
+  const YKS_MONTHS=["2026-12","2027-01","2027-02","2027-03","2027-04","2027-05","2027-06"];
+  const YKS_MONTH_LABELS=["Aralık 2026","Ocak 2027","Şubat 2027","Mart 2027","Nisan 2027","Mayıs 2027","Haziran 2027"];
+  const YKS_DEFAULT_GOALS=[[78,18,"TYT fizik 51, kimya 33, geometri 20; AYT türev ve biyoloji başlangıcı"],[90,28,"TYT konuları bitiş, trigonometri 21 gün, AYT biyoloji 20"],[95,42,"AYT biyoloji 30, kimya 30, fizik 30"],[100,55,"AYT biyoloji ve kimya tamam, fizik 55"],[105,65,"AYT fizik bitiş, fen ikinci tur"],[110,75,"Branş denemeleri ve yanlış analizleri"],[110,78,"Sınava hazırlık, deneme ve tekrar"]];
+  function yksGoal(k){const x=YKS_DEFAULT_GOALS[Math.max(0,YKS_MONTHS.indexOf(k))];return {tyt:x[0],ayt:x[1],focus:x[2],...((S.goals||{})[S.sid]?.[k]||{})};}
+  function yksExamAverage(k,type){const a=S.exams.filter(e=>e.sid===S.sid&&e.type===type&&e.date?.startsWith(k)).sort((a,b)=>b.date.localeCompare(a.date)).slice(0,3);return a.length?(a.reduce((n,x)=>n+Number(x.net||0),0)/a.length).toFixed(1):"—";}
+  function yksPanel(title,html){return `<section class="rounded-2xl border border-light-outline-variant bg-light-surface-container-lowest dark:bg-dark-surface-container p-5 mt-5"><h2 class="font-bold text-lg mb-3">${title}</h2>${html}</section>`;}
+  function yksGoalView(){
+    const rows=YKS_MONTHS.map((k,i)=>{const g=yksGoal(k);return `<tr class="border-b border-light-outline-variant/50"><td class="p-3 font-bold">${YKS_MONTH_LABELS[i]}</td><td class="p-3">${g.tyt} / ${yksExamAverage(k,"TYT")}</td><td class="p-3">${g.ayt} / ${yksExamAverage(k,"AYT")}</td><td class="p-3 text-xs">${esc(g.focus)}</td><td class="p-3"><button class="campBtn" data-ygoal="edit" data-key="${k}">Düzenle</button></td></tr>`}).join("");
+    return `<div class="max-w-6xl mx-auto"><h1 class="text-3xl font-extrabold">2027 YKS · Aylık Hedefler</h1><p class="text-sm opacity-70">Hedef net / o ayın son 3 deneme ortalaması. Bunlar kesin net tahminleri değil.</p>${yksPanel("Ay ay hedef ve ilerleme",`<div class="overflow-x-auto"><table class="text-sm text-left w-full"><thead><tr class="border-b"><th class="p-3">Ay</th><th class="p-3">TYT</th><th class="p-3">AYT</th><th class="p-3">Odak</th><th></th></tr></thead><tbody>${rows}</tbody></table></div>`)}</div>`;
+  }
+  VIEWS.hedefler=yksGoalView;
+  document.addEventListener("click",e=>{const b=e.target.closest("[data-ygoal]");if(!b)return;const k=b.dataset.key;
+    if(b.dataset.ygoal==="edit"){const g=yksGoal(k);mdl(`<h2 class="text-xl font-bold">${YKS_MONTH_LABELS[YKS_MONTHS.indexOf(k)]}</h2>${fi("goal_tyt","TYT hedef net",g.tyt,"number")}${fi("goal_ayt","AYT hedef net",g.ayt,"number")}${fi("goal_focus","Çalışma hedefi",g.focus)}<button data-ygoal="save" data-key="${k}" class="campBtn">Kaydet</button><button data-n="x">Vazgeç</button>`);return;}
+    if(b.dataset.ygoal==="save"){const t=Number(nv("goal_tyt")),a=Number(nv("goal_ayt"));if(!Number.isFinite(t)||!Number.isFinite(a)||t<0||t>120||a<0||a>80)return toast("Net hedefi geçerli aralıkta olmalı.");S.goals[S.sid]=S.goals[S.sid]||{};S.goals[S.sid][k]={tyt:t,ayt:a,focus:nv("goal_focus")};save(true,S.sid);$("#modal").innerHTML="";render();toast("Hedef kaydedildi, SQL'e eşitlenecek.");}
+  });
+
     function applyThemeClass() {
       const html = document.documentElement;
       const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
@@ -1888,6 +1909,7 @@ const courseCatalog = {
         ["bugun", "today", "Günlük Program"],
         ["program", "calendar_month", "Programım"],
         ["analiz", "monitoring", "Analiz"],
+        ["hedefler", "flag", "Aylık Hedefler"],
         ["denemeler", "assignment_turned_in", "Denemelerim"],
         ["ekip", "groups", "Ekibimiz"]
       ];
