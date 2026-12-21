@@ -296,7 +296,20 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
     S.goals = S.goals && typeof S.goals === "object" ? S.goals : {};
 
     let sbSyncTimer = null, syncQueue = Promise.resolve();
-    const pendingKey = SK + '_pending_sql_v2';
+    const pendingKey = SK + '_pending_sql_v3';
+    const dirtyKey=SK+'_dirty_rows_v3';
+    let dirty={tasks:{},exams:{}};
+    try {dirty=JSON.parse(localStorage.getItem(dirtyKey)||'null')||dirty;} catch {}
+    // Preserve the legacy cache before retiring its unsafe whole-profile write queue.
+    try {if(!localStorage.getItem(SK+'_legacy_backup_v3')){localStorage.setItem(SK+'_legacy_backup_v3',JSON.stringify({state:S,pending:localStorage.getItem(SK+'_pending_sql_v2')}));}} catch {}
+    const rowSig=x=>JSON.stringify(x);
+    let rowBaseline={tasks:new Map(S.tasks.map(x=>[x.id,rowSig(x)])),exams:new Map(S.exams.map(x=>[x.id,rowSig(x)]))};
+    function captureDirty(){for(const type of ['tasks','exams']){const next=new Map(S[type].map(x=>[x.id,rowSig(x)]));for(const x of S[type])if(rowBaseline[type].get(x.id)!==next.get(x.id))dirty[type][x.id]=JSON.parse(next.get(x.id));rowBaseline[type]=next;}persistDirty();}
+    function persistDirty(){try{localStorage.setItem(dirtyKey,JSON.stringify(dirty));}catch{toast('Yerel değişiklik kuyruğu kaydedilemedi.');}}
+    function resetBaseline(){for(const type of ['tasks','exams'])rowBaseline[type]=new Map(S[type].map(x=>[x.id,rowSig(x)]));}
+    // Old reset flags are not authoritative after migration.
+    if(!localStorage.getItem(SK+'_sync_v3_migrated')){S.wipedUsers={};try{localStorage.setItem(SK+'_sync_v3_migrated','1');}catch{}}
+
     let pending = {};
     try { pending = JSON.parse(localStorage.getItem(pendingKey)||'{}') || {}; } catch {}
     let revision = Date.now();
@@ -306,6 +319,7 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
     const save = (syncSql = true, targetSid = null) => {
       try {localStorage.setItem(SK, JSON.stringify(S));} catch {toast('Yerel kayıt başarısız.');}
       if(syncSql){
+        captureDirty();
         for(const id of (targetSid?[targetSid]:S.sid?[S.sid]:Object.keys(S.students))) pending[id]=++revision;
         persistPending();
         setSbStatus(sbReady()?"SQL kaydı bekliyor...":"Yerel kayıt · SQL bağlantısı yok");
@@ -550,7 +564,7 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
     let SB_CFG = {...DEFAULT_SB};
     try {
       const savedCfg = JSON.parse(localStorage.getItem(SB_CFG_KEY) || "{}");
-      if (savedCfg && (savedCfg.url || savedCfg.key)) {
+      if (savedCfg && savedCfg.url && savedCfg.url.replace(/\/+$/, "")===DEFAULT_SB.url && savedCfg.key===DEFAULT_SB.key) {
         SB_CFG = {
           url: (savedCfg.url || DEFAULT_SB.url).replace(/^\[|\]$/g, "").trim(),
           key: savedCfg.key && !savedCfg.key.startsWith("sb_publishable_") ? savedCfg.key.trim() : DEFAULT_SB.key
@@ -605,25 +619,26 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
     async function sbDeleteStudentData(sid) {
       if (!sbReady() || !sid) return;
       const enc = encodeURIComponent(sid);
-      await Promise.all([
+      const results=await Promise.all([
         fetch(`${sbBase()}/tasks?student_id=eq.${enc}`, {method: "DELETE", headers: sbHeaders({"Prefer": "return=minimal"})}),
         fetch(`${sbBase()}/exams?student_id=eq.${enc}`, {method: "DELETE", headers: sbHeaders({"Prefer": "return=minimal"})})
       ]);
+      for(const r of results)if(!r.ok)throw new Error("Sıfırlama HTTP "+r.status);
     }
 
-    async function sbAllTasks(){const rows=[];for(let offset=0;;offset+=500){const r=await fetch(`${sbBase()}/tasks?select=*&order=sort_order.asc,id.asc&limit=500&offset=${offset}`,{headers:sbHeaders()});if(!r.ok)return r;const page=await r.json();rows.push(...page);if(page.length<500)return new Response(JSON.stringify(rows),{status:200});}}
-    function sbPullAll(silent=false){return enqueue(async()=>{if(Object.keys(pending).length && !(await flushPending(true)))return false;return sbPullCore(silent);});}
+    async function sbAllTasks(){const rows=[];for(let offset=0;;offset+=500){const r=await fetch(`${sbBase()}/tasks?select=*&order=sort_order.asc,id.asc&limit=500&offset=${offset}`,{headers:sbHeaders(),cache:"no-store"});if(!r.ok)return r;const page=await r.json();rows.push(...page);if(page.length<500)return new Response(JSON.stringify(rows),{status:200});}}
+    function sbPullAll(silent=false){return enqueue(async()=>{if(Object.keys(pending).length)await flushPending(true);return sbPullCore(silent);});}
     async function sbPullCore(silent = false) {
       if (!sbReady()) {setSbStatus("Yerel Mod (SQL Bağlı Değil)"); return false;}
       try {
         const beforePull = JSON.stringify(S);
          setSbStatus("SQL'den çekiliyor...");
         const [stRes, tkRes, exRes, usRes, apRes] = await Promise.all([
-          fetch(`${sbBase()}/students?select=*`, {headers: sbHeaders()}),
+          fetch(`${sbBase()}/students?select=*`, {headers: sbHeaders(),cache:"no-store"}),
           sbAllTasks(),
-          fetch(`${sbBase()}/exams?select=*&order=exam_date.desc`, {headers: sbHeaders()}),
-          fetch(`${sbBase()}/user_state?select=*`, {headers: sbHeaders()}),
-          fetch(`${sbBase()}/app_settings?select=*&id=eq.global`, {headers: sbHeaders()})
+          fetch(`${sbBase()}/exams?select=*&order=exam_date.desc`, {headers: sbHeaders(),cache:"no-store"}),
+          fetch(`${sbBase()}/user_state?select=*`, {headers: sbHeaders(),cache:"no-store"}),
+          fetch(`${sbBase()}/app_settings?select=*&id=eq.global`, {headers: sbHeaders(),cache:"no-store"})
         ]);
         for(const r of [stRes,tkRes,exRes,usRes,apRes]) if(!r.ok) throw new Error(r.url+" HTTP "+r.status);
         const [stRows, tkRows, exRows, usRows, apRows] = await Promise.all([
@@ -662,8 +677,8 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
 
         if (Array.isArray(tkRows)) {
           const pulledTasks = tkRows.map(rowToTask).filter(t => !(S.wipedUsers && S.wipedUsers[t.sid]));
-          const otherLocalTasks = S.tasks.filter(t => pending[t.sid]);
-          S.tasks = pulledTasks.filter(t=>!pending[t.sid]).concat(otherLocalTasks);
+          const localDirty=Object.values(dirty.tasks);
+          S.tasks = pulledTasks.filter(t=>!dirty.tasks[t.id]).concat(localDirty);
           S.seeded = true;
         }
 
@@ -671,8 +686,8 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
           const pulledExams = exRows.map(r => ({
             id: r.id, sid: r.student_id, name: r.name, type: r.exam_type || "TYT", date: r.exam_date, net: Number(r.net_score || 0), note: r.note || ""
           })).filter(e => !(S.wipedUsers && S.wipedUsers[e.sid]));
-          const otherLocalExams = S.exams.filter(e => pending[e.sid]);
-          S.exams = pulledExams.filter(e=>!pending[e.sid]).concat(otherLocalExams);
+          const localDirty=Object.values(dirty.exams);
+          S.exams = pulledExams.filter(e=>!dirty.exams[e.id]).concat(localDirty);
         }
 
         if (Array.isArray(usRows)) {
@@ -693,6 +708,7 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
           S.set = {sound: a.sound !== false, vol: Number(a.vol ?? 0.5), rm: Boolean(a.reduced_motion), theme: a.theme || "auto"};
         }
         let catalogError=""; try {await catalogPull();} catch(e){catalogError=e.message; console.error(e);}
+        resetBaseline();
         save(false);
         setSbStatus(Object.keys(pending).length ? "SQL kaydı bekliyor..." : catalogError ? "SQL bağlı · "+catalogError : "SQL ile eşitlendi");
         if (!silent) toast("Supabase SQL verileri güncellendi!");
@@ -720,7 +736,7 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
       if(targetSid){pending[targetSid]=++revision;persistPending();}
       if(Object.keys(pending).length)return flushPending(silent);
       if(silent)return true;
-      return sbPushCore(false,targetSid||S.sid);
+      return sbPullCore(false);
     });}
     async function sbPushCore(silent = true, targetSid = null) {
       if (!sbReady()) {setSbStatus("Yerel Mod (SQL Bağlı Değil)"); return false;}
@@ -731,8 +747,10 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
           const s = S.students[id];
           return {id, name: s.name, color: s.color || "#006948", emoji: s.emoji || "🦊", sub: s.sub || "", job: s.job || "", dept: s.dept || "", study_type: s.type || "", note: s.note || "", updated_at: new Date().toISOString()};
         });
-        const taskPayload = S.tasks.filter(t => targetIds.includes(t.sid)).map((t, idx) => taskToRow(t, idx));
-        const examPayload = S.exams.filter(e => targetIds.includes(e.sid)).map(e => ({id: e.id, student_id: e.sid, name: e.name, exam_type: e.type || "TYT", exam_date: e.date, net_score: Number(e.net || 0), note: e.note || "", updated_at: new Date().toISOString()}));
+        const taskSnapshot=Object.values(dirty.tasks).filter(t=>targetIds.includes(t.sid));
+        const examSnapshot=Object.values(dirty.exams).filter(t=>targetIds.includes(t.sid));
+        const taskPayload = taskSnapshot.map(t => taskToRow(t, S.tasks.findIndex(x=>x.id===t.id)));
+        const examPayload = examSnapshot.map(e => ({id: e.id, student_id: e.sid, name: e.name, exam_type: e.type || "TYT", exam_date: e.date, net_score: Number(e.net || 0), note: e.note || "", updated_at: new Date().toISOString()}));
         const statePayload = targetIds.map(sid => ({
           student_id: sid,
           last_celebrated_date: (S.cel && S.cel[sid]) || null,
@@ -763,6 +781,9 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
 
         const results = await Promise.all(requests);
         for(const r of results) if(!r.ok) throw new Error(r.url.split("/rest/v1/").pop()+" HTTP "+r.status+" "+(await r.text()).slice(0,250));
+        for(const [type,rows] of [['tasks',taskSnapshot],['exams',examSnapshot]])for(const row of rows)if(rowSig(dirty[type][row.id])===rowSig(row))delete dirty[type][row.id];
+        for(const sid of targetIds)if(S.wipedUsers[sid])delete S.wipedUsers[sid];
+        persistDirty();save(false);
         setSbStatus("Supabase SQL Bağlı");
         if (!silent) toast("Veriler SQL'e kaydedildi!");
         return true;
@@ -1385,7 +1406,7 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
 
     let catalogRows = new Map(), catalogReady = false;
     async function catalogPull(){
-      const r=await fetch(`${sbBase()}/yks_camp_catalog?select=id,payload,revision,deleted`,{headers:sbHeaders()});
+      const r=await fetch(`${sbBase()}/yks_camp_catalog?select=id,payload,revision,deleted`,{headers:sbHeaders(),cache:"no-store"});
       if(!r.ok) throw Error('Kamp kataloğu: '+r.status+' '+(await r.text()).slice(0,250));
       const rows=await r.json(); if(!rows.length) throw Error('Kamp kataloğu boş; SQL kurulumunu çalıştır.');
       catalogRows=new Map(rows.map(r=>[r.id,r])); catalogReady=true;
@@ -1813,7 +1834,7 @@ const courseCatalog = {
             <button type="button" data-a="sbopen" class="px-4 py-2 rounded-lg bg-light-secondary dark:bg-dark-secondary text-light-on-secondary dark:text-dark-on-secondary text-xs font-semibold">SQL Bağlantısını Ayarla</button>
             <button type="button" data-sb="push" class="px-4 py-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant text-xs font-semibold">SQL'e Eşitle</button>
             <button type="button" data-sb="pull" class="px-4 py-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant text-xs font-semibold">SQL'den Yenile</button>
-            <button type="button" data-a="exp" class="px-4 py-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant text-xs font-semibold">JSON Yedek İndir</button>
+            <button type="button" data-a="exp" class="px-4 py-2 rounded-lg border border-light-outline-variant dark:border-dark-outline-variant text-xs font-semibold">JSON Yedek İndir</button><button data-a="legacybackup" class="px-3 py-2 rounded-lg border text-xs">Eski yerel yedeği indir</button>
           </div>
         </article>
 
@@ -2188,6 +2209,7 @@ const courseCatalog = {
         }
       }
       else if (a === "exp") download("yks-yedek.json", JSON.stringify(S, null, 1), "application/json");
+      else if (a === "legacybackup") download("yks-eski-yerel-yedek.json",localStorage.getItem(SK+"_legacy_backup_v3")||"{}","application/json");
       else if (a === "rst") {
         const stName = cur().name;
         const ok = await askPasswordConfirm(`${stName} — Tümünü Sil`, `Yalnızca ${stName} kullanıcısının görevleri, denemeleri, taslakları, sürümleri ve hedef bilgileri sıfırlanır. Diğer kullanıcıların verileri kesinlikle korunur.`, "Tümünü Sil");
@@ -2210,6 +2232,8 @@ const courseCatalog = {
         if (S.dr) delete S.dr[sid];
         if (S.cel) delete S.cel[sid];
         if (S.seen) delete S.seen[sid];
+        for(const type of ["tasks","exams"])for(const id of Object.keys(dirty[type]))if(dirty[type][id].sid===sid)delete dirty[type][id];
+        persistDirty();
         S.wipedUsers[sid] = true;
         toast(`${stName} kullanıcısının tüm verileri sıfırlandı.`);
         save(true, sid); render();
@@ -2343,7 +2367,7 @@ const courseCatalog = {
       ids().forEach(sid => seedForStudent(sid));
     }
 
-    if (!S.tasks.length && !S.seeded) {seed(); S.seeded = true; save(false);}
+    if (!S.tasks.length && !S.seeded) {S.seeded = true; save(false);}
     window.addEventListener("hashchange", render);
     window.addEventListener("online",()=>{if(sbReady())sbPullAll(true);});
     let autoSyncBusy=false;
@@ -2363,10 +2387,7 @@ const courseCatalog = {
       localStorage.setItem(SB_CFG_KEY, JSON.stringify(SB_CFG));
       (async () => {
         const ok = await sbPullAll(true);
-        if (ok && !S.tasks.length && !S.seeded) {
-          seed(); S.seeded = true; save(false);
-          await sbPushAll(true);
-        }
+        if (ok) resetBaseline();
       })();
     }
   </script>
