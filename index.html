@@ -275,11 +275,38 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
 .tpc .tstudy-tabs{grid-template-columns:repeat( auto-fit,minmax(75px,1fr))}.tpc .tstats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:2px 0 12px}.tpc .tstats>div{background:var(--lite);border:1px solid var(--line);border-radius:10px;padding:10px 6px;text-align:center;min-width:0}.tpc .tstats b{display:block;color:var(--tc);font-size:20px;line-height:1.25;font-variant-numeric:tabular-nums}.tpc .tstats span{font-size:11px;color:var(--sub);display:block;line-height:1.4;margin-top:3px}.tpc .tanalysis-heading{margin:16px 0 8px!important;font-size:14px}.tpc .tgroupstats{display:grid;gap:8px}.tpc .tgroupstat{padding:10px;border:1px solid var(--line);border-radius:9px;background:var(--box);min-width:0}.tpc .tgroupstat .trow{align-items:start;gap:7px}.tpc .tgroupstat .tbadge{flex:none}.tpc .tgroupstat summary{font-size:12px;cursor:pointer}.tpc .tquestion-kicker{font-size:11px;line-height:1.4;color:var(--tc);font-weight:750;margin:0 0 5px!important}
 @media(max-width:600px){.tpc .tstats{grid-template-columns:repeat(2,minmax(0,1fr))}.tpc .tstudy-tabs{grid-template-columns:repeat(auto-fit,minmax(64px,1fr))}.tpc .tstudy-tabs button{padding:9px 3px}}
 
-</style></head>
+</style>
+<style>
+  #sql-startup {position:fixed;inset:0;z-index:99999;display:grid;place-items:center;background:#f6f7fb;color:#172033;padding:24px;font-family:system-ui,sans-serif}
+  #sql-startup[hidden]{display:none!important}
+  html.sql-waiting #root,html.sql-waiting #modal,html.sql-waiting #auto-sql-status{visibility:hidden}
+  .sql-loader-card{width:min(100%,375px);padding:30px;border-radius:24px;background:#fff;border:1px solid #e5e7ef;box-shadow:0 16px 60px #23345412;text-align:center}
+  .sql-loader-mark{margin:0 auto 21px;width:56px;height:56px;border-radius:17px;background:#eeeaff;display:grid;place-items:center;color:#6046bc}
+  .sql-spinner{width:29px;height:29px;border-radius:50%;border:3px solid #cfc8f4;border-top-color:#6046bc;animation:sql-spin .8s linear infinite}
+  #sql-startup[data-error="true"] .sql-spinner{animation:none;border-color:#ad5b45}
+  .sql-loader-card h1{font-size:21px;font-weight:750;margin:0 0 9px}
+  .sql-loader-card p{font-size:14px;line-height:1.55;margin:0;color:#64748b}
+  #sql-retry{margin-top:19px;background:#6046bc;color:#fff;border:0;border-radius:12px;padding:11px 20px;font-weight:650;cursor:pointer}
+  #sql-retry[hidden]{display:none!important}
+  #sql-retry:focus-visible{outline:3px solid #a89ae9;outline-offset:3px}
+  @keyframes sql-spin{to{transform:rotate(360deg)}}
+  @media (prefers-reduced-motion:reduce){.sql-spinner{animation:none}}
+  @media (prefers-color-scheme:dark){#sql-startup{background:#111827;color:#f3f4f6}.sql-loader-card{background:#1e293b;border-color:#334155}.sql-loader-card p{color:#b7c3d3}.sql-loader-mark{background:#35315b;color:#c4b5fd}}
+  html.dark #sql-startup{background:#111827;color:#f3f4f6}html.dark .sql-loader-card{background:#1e293b;border-color:#334155}html.dark .sql-loader-card p{color:#b7c3d3}
+</style>
+<script>document.documentElement.classList.add('sql-waiting');</script></head>
 
 <body
   class="bg-light-surface dark:bg-dark-surface text-light-on-surface dark:text-dark-on-surface font-body antialiased selection:bg-light-primary-container selection:text-light-on-primary-container">
-  <div id="root"></div>
+  <section id="sql-startup" role="status" aria-live="polite" aria-busy="true">
+    <div class="sql-loader-card">
+      <div class="sql-loader-mark" aria-hidden="true"><span class="sql-spinner"></span></div>
+      <h1 id="sql-startup-title">Programın yükleniyor</h1>
+      <p id="sql-startup-message">Güncel çalışma programı ve kamp bilgileri alınıyor.</p>
+      <button id="sql-retry" type="button" hidden>Tekrar dene</button>
+    </div>
+  </section>
+  <div id="root" inert aria-hidden="true"></div>
   <div id="auto-sql-status" role="status" style="position:fixed;right:12px;top:4px;z-index:40;font-size:10px;background:#312e81;color:white;padding:3px 8px;border-radius:8px;pointer-events:none;max-width:70vw;overflow:hidden;text-overflow:ellipsis;white-space:nowrap"></div>
   <div id="toast" role="status" aria-live="polite"
     class="fixed left-1/2 -translate-x-1/2 bottom-24 lg:bottom-8 z-50 flex flex-col gap-2 w-[min(92vw,420px)] pointer-events-none">
@@ -339,6 +366,7 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
     S.wipedUsers = S.wipedUsers && typeof S.wipedUsers === "object" ? S.wipedUsers : {};
     S.goals = S.goals && typeof S.goals === "object" ? S.goals : {};
 
+    let sqlScreenReady=false, lastSqlRead=0, startupBusy=false;
     let sbSyncTimer = null, syncQueue = Promise.resolve();
     const pendingKey = SK + '_pending_sql_v3';
     const dirtyKey=SK+'_dirty_rows_v3';
@@ -664,25 +692,73 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
       if (!sbReady() || !sid) return;
       const enc = encodeURIComponent(sid);
       const results=await Promise.all([
-        fetch(`${sbBase()}/tasks?student_id=eq.${enc}`, {method: "DELETE", headers: sbHeaders({"Prefer": "return=minimal"})}),
-        fetch(`${sbBase()}/exams?student_id=eq.${enc}`, {method: "DELETE", headers: sbHeaders({"Prefer": "return=minimal"})})
+        sbFetch(`${sbBase()}/tasks?student_id=eq.${enc}`, {method: "DELETE", headers: sbHeaders({"Prefer": "return=minimal"})}),
+        sbFetch(`${sbBase()}/exams?student_id=eq.${enc}`, {method: "DELETE", headers: sbHeaders({"Prefer": "return=minimal"})})
       ]);
       for(const r of results)if(!r.ok)throw new Error("Sıfırlama HTTP "+r.status);
     }
 
-    async function sbAllTasks(){const rows=[];for(let offset=0;;offset+=500){const r=await fetch(`${sbBase()}/tasks?select=*&order=sort_order.asc,id.asc&limit=500&offset=${offset}`,{headers:sbHeaders(),cache:"no-store"});if(!r.ok)return r;const page=await r.json();rows.push(...page);if(page.length<500)return new Response(JSON.stringify(rows),{status:200});}}
-    function sbPullAll(silent=false){return enqueue(async()=>{if(Object.keys(pending).length)await flushPending(true);return sbPullCore(silent);});}
+    // Read requests fail explicitly instead of leaving the first screen waiting indefinitely.
+    async function sbFetch(url, options={}, timeout=15000){
+      const controller=new AbortController();
+      const timer=setTimeout(()=>controller.abort(),timeout);
+      try {return await fetch(url,{...options,signal:controller.signal,cache:"no-store"});}
+      catch(error){if(controller.signal.aborted)throw new Error("Sunucu zamanında yanıt vermedi.");throw error;}
+      finally{clearTimeout(timer);}
+    }
+    async function sbAllTasks(){
+      const size=500;
+      const pageAt=offset=>sbFetch(`${sbBase()}/tasks?select=*&order=sort_order.asc,id.asc&limit=${size}&offset=${offset}`,{headers:sbHeaders(offset===0?{"Prefer":"count=exact"}:{})});
+      const first=await pageAt(0);
+      if(!first.ok)return first;
+      const rows=await first.json();
+      const match=(first.headers.get("Content-Range")||"").match(/\/(\d+)$/);
+      const total=match?Number(match[1]):null;
+      if(total!==null){
+        // Fetch the remaining pages concurrently, in bounded batches.
+        for(let offset=size;offset<total;offset+=size*4){
+          const offsets=Array.from({length:4},(_,i)=>offset+i*size).filter(x=>x<total);
+          const pages=await Promise.all(offsets.map(async x=>{
+            const r=await pageAt(x);
+            if(!r.ok)throw new Error("Görevler HTTP "+r.status);
+            return r.json();
+          }));
+          for(const page of pages)rows.push(...page);
+        }
+        if(rows.length!==total||new Set(rows.map(r=>r.id)).size!==total)throw new Error("Program eşitleme sırasında değişti. Tekrar dene.");
+      }else{
+        // Some proxies omit Content-Range. Keep the original pagination fallback.
+        let length=rows.length;
+        for(let offset=size;length===size;offset+=size){
+          const r=await pageAt(offset);if(!r.ok)return r;
+          const page=await r.json();rows.push(...page);length=page.length;
+        }
+      }
+      return new Response(JSON.stringify(rows),{status:200});
+    }
+    let pullInFlight=null;
+    function sbPullAll(silent=false){
+      if(pullInFlight)return pullInFlight;
+      const run=enqueue(async()=>{
+        if(Object.keys(pending).length && !(await flushPending(true)))return false;
+        return sbPullCore(silent);
+      });
+      pullInFlight=run.finally(()=>{pullInFlight=null;});
+      return pullInFlight;
+    }
     async function sbPullCore(silent = false) {
       if (!sbReady()) {setSbStatus("Yerel Mod (SQL Bağlı Değil)"); return false;}
       try {
-        const beforePull = JSON.stringify(S);
-         setSbStatus("SQL'den çekiliyor...");
+        const beforePull = sqlScreenReady ? JSON.stringify(S) : null;
+        setSbStatus("SQL'den çekiliyor...");
+        const catalogWasReady=catalogReady;
+        const catalogPromise=readCatalogSnapshot().then(rows=>({rows})).catch(error=>({error}));
         const [stRes, tkRes, exRes, usRes, apRes] = await Promise.all([
-          fetch(`${sbBase()}/students?select=*`, {headers: sbHeaders(),cache:"no-store"}),
+          sbFetch(`${sbBase()}/students?select=*`, {headers: sbHeaders(),cache:"no-store"}),
           sbAllTasks(),
-          fetch(`${sbBase()}/exams?select=*&order=exam_date.desc`, {headers: sbHeaders(),cache:"no-store"}),
-          fetch(`${sbBase()}/user_state?select=*`, {headers: sbHeaders(),cache:"no-store"}),
-          fetch(`${sbBase()}/app_settings?select=*&id=eq.global`, {headers: sbHeaders(),cache:"no-store"})
+          sbFetch(`${sbBase()}/exams?select=*&order=exam_date.desc`, {headers: sbHeaders(),cache:"no-store"}),
+          sbFetch(`${sbBase()}/user_state?select=*`, {headers: sbHeaders(),cache:"no-store"}),
+          sbFetch(`${sbBase()}/app_settings?select=*&id=eq.global`, {headers: sbHeaders(),cache:"no-store"})
         ]);
         for(const r of [stRes,tkRes,exRes,usRes,apRes]) if(!r.ok) throw new Error(r.url+" HTTP "+r.status);
         const [stRows, tkRows, exRows, usRows, apRows] = await Promise.all([
@@ -690,14 +766,9 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
           usRes.ok ? usRes.json() : [], apRes.ok ? apRes.json() : []
         ]);
 
-        if (![stRows, tkRows, exRows, usRows].some(rows => Array.isArray(rows) && rows.length)) {
-          setSbStatus("İlk eşitleme yapılıyor...");
-          const pushed = await sbPushCore(true);
-          if (!pushed) throw new Error("İlk veriler Supabase'e gönderilemedi");
-          setSbStatus("Supabase SQL Bağlı");
-          render();
-          return true;
-        }
+        // An empty server result is authoritative. Never seed it from an old browser cache.
+        const catalogResult=await catalogPromise;
+        if(catalogResult.error && !catalogWasReady)throw catalogResult.error;
 
         if (Array.isArray(stRows) && stRows.length) {
           stRows.forEach(r => {
@@ -751,15 +822,18 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
           const a = apRows[0];
           S.set = {sound: a.sound !== false, vol: Number(a.vol ?? 0.5), rm: Boolean(a.reduced_motion), theme: a.theme || "auto"};
         }
-        const catalogWasReady=catalogReady; let catalogError=""; try {await catalogPull();} catch(e){catalogError=e.message; console.error(e);}
+        const catalogError=catalogResult.error?.message||"";
+        if(catalogResult.rows)applyCatalogSnapshot(catalogResult.rows);
+        if(catalogError)console.error(catalogResult.error);
         resetBaseline();
         save(false);
         setSbStatus(Object.keys(pending).length ? "SQL kaydı bekliyor..." : catalogError ? "SQL bağlı · "+catalogError : "SQL ile eşitlendi");
         if (!silent) toast("Supabase SQL verileri güncellendi!");
-        if (!silent || beforePull !== JSON.stringify(S) || (!catalogWasReady && catalogReady && location.hash==="#konular")) {
+        if (sqlScreenReady && (!silent || beforePull !== JSON.stringify(S) || (!catalogWasReady && catalogReady && location.hash==="#konular"))) {
           if (!silent || (!document.querySelector("#modal")?.innerHTML.trim() && !/^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||""))) render();
           else refreshDeferred = true;
         }
+        lastSqlRead=Date.now();
         return true;
       } catch (err) {
         setSbStatus("SQL Bağlantı Hatası: "+err.message);
@@ -808,19 +882,19 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
         const appPayload = [{id: "global", active_student_id: S.sid || null, sound: Boolean(S.set.sound), vol: Number(S.set.vol ?? 0.5), reduced_motion: Boolean(S.set.rm), theme: S.set.theme || "auto", updated_at: new Date().toISOString()}];
 
         const requests = [
-          fetch(`${sbBase()}/students?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(studentPayload)}),
-          fetch(`${sbBase()}/user_state?on_conflict=student_id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(statePayload)}),
-          fetch(`${sbBase()}/app_settings?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(appPayload)})
+          sbFetch(`${sbBase()}/students?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(studentPayload)}),
+          sbFetch(`${sbBase()}/user_state?on_conflict=student_id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(statePayload)}),
+          sbFetch(`${sbBase()}/app_settings?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(appPayload)})
         ];
 
         if (targetSid && S.wipedUsers && S.wipedUsers[targetSid]) {
           await sbDeleteStudentData(targetSid);
         }
         if (taskPayload.length) {
-          requests.push(fetch(`${sbBase()}/tasks?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(taskPayload)}));
+          requests.push(sbFetch(`${sbBase()}/tasks?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(taskPayload)}));
         }
         if (examPayload.length) {
-          requests.push(fetch(`${sbBase()}/exams?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(examPayload)}));
+          requests.push(sbFetch(`${sbBase()}/exams?on_conflict=id`, {method: "POST", headers: sbHeaders({"Prefer": "resolution=merge-duplicates,return=minimal"}), body: JSON.stringify(examPayload)}));
         }
 
         const results = await Promise.all(requests);
@@ -1449,12 +1523,28 @@ body.z-love .brand-duo .buddy-3d{box-shadow:0 0 22px #e6a6c64d!important}
     function campAnalysis(){return `<section class="campCard"><h2 class="text-xl font-bold">Kamp ilerlemesi</h2><p class="text-sm opacity-70">Tüm konu ve soru videoları biten günler / yüklenen günler</p>${camps().map(c=>{const n=campProgress(c),p=campDays(c).length?Math.round(n/campDays(c).length*100):0;return `<div class="mt-4"><div class="flex justify-between text-sm font-bold"><span>${esc(c.subject)} · ${esc(c.name)}</span><span>${n}/${campDays(c).length} · %${p}</span></div><div class="campTrack"><i style="width:${p}%"></i></div></div>`}).join('')||'<p class="mt-3 text-sm">Henüz kamp eklenmedi.</p>'}<a class="text-sm underline mt-3 block" href="#hocalar">Hocalar ve kamplar</a></section>`;}
 
     let catalogRows = new Map(), catalogReady = false;
+    async function readCatalogSnapshot(force=false){
+      if(catalogReady&&!force){
+        const check=await sbFetch(`${sbBase()}/yks_camp_catalog?select=id,revision,deleted`,{headers:sbHeaders()});
+        if(!check.ok)throw Error('Kamp kataloğu: '+check.status);
+        const meta=await check.json();
+        if(meta.length===catalogRows.size&&meta.every(row=>{
+          const old=catalogRows.get(row.id);
+          return old&&String(old.revision)===String(row.revision)&&old.deleted===row.deleted;
+        }))return null;
+      }
+      const r=await sbFetch(`${sbBase()}/yks_camp_catalog?select=id,payload,revision,deleted`,{headers:sbHeaders()});
+      if(!r.ok)throw Error('Kamp kataloğu: '+r.status+' '+(await r.text()).slice(0,250));
+      const rows=await r.json();if(!rows.length)throw Error('Kamp kataloğu boş; SQL kurulumunu kontrol et.');
+      return rows;
+    }
+    function applyCatalogSnapshot(rows){
+      catalogRows=new Map(rows.map(r=>[r.id,r]));catalogReady=true;
+      S.camps=rows.filter(r=>!r.deleted).map(r=>r.payload);
+    }
     async function catalogPull(){
-      const r=await fetch(`${sbBase()}/yks_camp_catalog?select=id,payload,revision,deleted`,{headers:sbHeaders(),cache:"no-store"});
-      if(!r.ok) throw Error('Kamp kataloğu: '+r.status+' '+(await r.text()).slice(0,250));
-      const rows=await r.json(); if(!rows.length) throw Error('Kamp kataloğu boş; SQL kurulumunu çalıştır.');
-      catalogRows=new Map(rows.map(r=>[r.id,r])); catalogReady=true;
-      S.camps=rows.filter(r=>!r.deleted).map(r=>r.payload); save(false);
+      const rows=await readCatalogSnapshot(true);if(rows)applyCatalogSnapshot(rows);
+      save(false);
     }
     async function catalogWrite(before){
       if(!catalogReady) throw Error('Önce SQL kamp kataloğuna bağlan.');
@@ -2287,6 +2377,7 @@ VIEWS.konular=TopicView.view;
     }
 
     function render() {
+      if (!sqlScreenReady)return;
       const isDark = applyThemeClass();
       document.body.classList.toggle("z-love", S.sid === "zeynep");
       document.body.classList.toggle("rm", S.set.rm);
@@ -2670,27 +2761,62 @@ VIEWS.konular=TopicView.view;
 
     if (!S.tasks.length && !S.seeded) {S.seeded = true; save(false);}
     window.addEventListener("hashchange", render);
-    window.addEventListener("online",()=>{if(sbReady())sbPullAll(true);});
     let autoSyncBusy=false;
     let refreshDeferred=false;
+    function showSqlWaiting(error=false){
+      sqlScreenReady=false;
+      document.documentElement.classList.add("sql-waiting");
+      const root=$("#root"),screen=$("#sql-startup");
+      root.inert=true;root.setAttribute("aria-hidden","true");
+      screen.hidden=false;screen.dataset.error=String(error);
+      screen.setAttribute("aria-busy",String(!error));
+      $("#sql-startup-title").textContent=error?"Bağlantı kurulamadı":"Programın yükleniyor";
+      $("#sql-startup-message").textContent=error?"Güncel programa ulaşılamadı. Eski program gösterilmiyor. Bağlantını kontrol edip tekrar dene.":"Güncel çalışma programı ve kamp bilgileri alınıyor.";
+      $("#sql-retry").hidden=!error;
+    }
+    function revealSqlScreen(){
+      sqlScreenReady=true;
+      render();
+      const root=$("#root");root.inert=false;root.removeAttribute("aria-hidden");
+      $("#sql-startup").hidden=true;
+      document.documentElement.classList.remove("sql-waiting");
+    }
+    async function startSqlScreen(){
+      if(startupBusy)return;
+      startupBusy=true;showSqlWaiting();
+      try{
+        if(!sbReady())throw new Error("SQL bağlantısı ayarlanmamış.");
+        if(!navigator.onLine)throw new Error("İnternet bağlantısı yok.");
+        const ok=await sbPullAll(true);
+        if(!ok)throw new Error("Eşitleme tamamlanamadı.");
+        revealSqlScreen();
+      }catch(error){
+        console.error(error);showSqlWaiting(true);
+      }finally{startupBusy=false;}
+    }
+    $("#sql-retry").addEventListener("click",startSqlScreen);
+    function editingNow(){
+      return !!document.querySelector('#modal')?.innerHTML.trim() || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||'');
+    }
     async function autoSync(){
-      if(autoSyncBusy || !sbReady() || !navigator.onLine || document.hidden || document.querySelector('#modal')?.innerHTML.trim() || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName||''))return;
+      if(!sqlScreenReady||startupBusy||autoSyncBusy||!sbReady()||!navigator.onLine||document.hidden||editingNow())return;
       if(refreshDeferred){refreshDeferred=false;render();}
       autoSyncBusy=true;
       try{await sbPullAll(true);}finally{autoSyncBusy=false;}
     }
-    window.addEventListener("focus",autoSync);
-    document.addEventListener("visibilitychange",autoSync);
-    setInterval(autoSync,10000);
-    render();
-
-    if (sbReady()) {
-      localStorage.setItem(SB_CFG_KEY, JSON.stringify(SB_CFG));
-      (async () => {
-        const ok = await sbPullAll(true);
-        if (ok) resetBaseline();
-      })();
+    function refreshOnReturn(){
+      if(document.hidden||startupBusy||editingNow()||!navigator.onLine)return;
+      if(!sqlScreenReady)return startSqlScreen();
+      // Returning to an older tab shows the loader until a fresh SQL read completes.
+      if(Date.now()-lastSqlRead>15000)return startSqlScreen();
+      if(Date.now()-lastSqlRead>1500)autoSync();
     }
+    window.addEventListener("online",refreshOnReturn);
+    window.addEventListener("focus",refreshOnReturn);
+    document.addEventListener("visibilitychange",refreshOnReturn);
+    setInterval(autoSync,10000);
+    try{localStorage.setItem(SB_CFG_KEY,JSON.stringify(SB_CFG));}catch{}
+    startSqlScreen();
   </script>
 </body>
 
